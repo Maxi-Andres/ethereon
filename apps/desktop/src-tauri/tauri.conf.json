@@ -46,9 +46,9 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDcwRkFGNTlDRUQ2Njc1NTMKUldSVGRXYnRuUFg2Y0s5NjFUY0ZVY3FjUjlLOXk2S0FCK2FJMEdGNXV5RGd6dHNpQTV4R3pOMGkK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM0RkE1MUY2RTI0QzYxODMKUldTRFlVemk5bEg2Tkc3cm11Y2JJNEp1QlZSYlVvb3ZZdThPNlJtWTdXSGFXeEpXSlVyRkZUam4K",
       "endpoints": [
-        "https://github.com/MartinSchubert04/Ethereon/releases/latest/download/latest.json"
+        "https://github.com/Maxi-Andres/ethereon/releases/latest/download/latest.json"
       ],
       "windows": {
         "installMode": "quiet"

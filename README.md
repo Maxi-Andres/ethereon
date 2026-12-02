@@ -1,9 +1,9 @@
 # Ethereon
 
-[![CI](https://github.com/MartinSchubert04/Ethereon/actions/workflows/desktop.yml/badge.svg?branch=main)](https://github.com/MartinSchubert04/Ethereon/actions/workflows/desktop.yml)
-[![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/MartinSchubert04/Ethereon/badges/coverage.json)](https://github.com/MartinSchubert04/Ethereon/actions/workflows/coverage.yml)
-[![Release](https://img.shields.io/github/v/release/MartinSchubert04/Ethereon)](https://github.com/MartinSchubert04/Ethereon/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/MartinSchubert04/Ethereon/total)](https://github.com/MartinSchubert04/Ethereon/releases)
+[![CI](https://github.com/Maxi-Andres/ethereon/actions/workflows/desktop.yml/badge.svg?branch=main)](https://github.com/Maxi-Andres/ethereon/actions/workflows/desktop.yml)
+[![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/Maxi-Andres/ethereon/badges/coverage.json)](https://github.com/Maxi-Andres/ethereon/actions/workflows/coverage.yml)
+[![Release](https://img.shields.io/github/v/release/Maxi-Andres/ethereon)](https://github.com/Maxi-Andres/ethereon/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/Maxi-Andres/ethereon/total)](https://github.com/Maxi-Andres/ethereon/releases)
 ![Windows](https://img.shields.io/badge/platform-Windows-0078D6?logo=windows)
 ![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri)
 ![Svelte 5](https://img.shields.io/badge/Svelte-5-FF3E00?logo=svelte)

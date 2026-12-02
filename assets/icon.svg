@@ -1,14 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <!-- Mas ancho que alto, como el de Windows Terminal: se lee como una ventana. -->
-  <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#1b2230"/>
-      <stop offset="1" stop-color="#0d1117"/>
-    </linearGradient>
-  </defs>
-  <rect x="8" y="60" width="496" height="392" rx="88" fill="url(#g)"/>
-  <rect x="9.5" y="61.5" width="493" height="389" rx="86.5" fill="none" stroke="#ffffff" stroke-opacity=".08" stroke-width="3"/>
-  <path d="M120 190 L196 256 L120 322" fill="none" stroke="#6ee7b7" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M244 322 H380" stroke="#e6e8ee" stroke-width="40" stroke-linecap="round"/>
-  <circle cx="380" cy="184" r="31" fill="none" stroke="#6ee7b7" stroke-width="20"/>
+  <!-- Dos ventanas de terminal apiladas, como las pestañas de grupo: adelante la del prompt,
+       atras otra corrida abajo a la derecha. Sin fondo: se lee igual sobre la barra de tareas
+       clara u oscura (los bordes violetas la separan de las dos). Agrandado para llenar el
+       lienzo: a 16 y 24 px se veia chico al lado de los otros iconos. -->
+  <g transform="translate(256 256) scale(1.18) translate(-256 -249)">
+  <rect x="104" y="128" width="352" height="290" rx="56" fill="#2a2342" stroke="#8b5cf6" stroke-width="12"/>
+  <rect x="56" y="80" width="352" height="290" rx="56" fill="#141120" stroke="#c4b5fd" stroke-width="12"/>
+  <circle cx="110" cy="128" r="11" fill="#c4b5fd"/>
+  <circle cx="144" cy="128" r="11" fill="#c4b5fd" fill-opacity=".6"/>
+  <circle cx="178" cy="128" r="11" fill="#c4b5fd" fill-opacity=".35"/>
+  <path d="M120 206 L172 250 L120 294" fill="none" stroke="#f5f3ff" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M200 296 H268" stroke="#f5f3ff" stroke-width="28" stroke-linecap="round"/>
+  </g>
 </svg>

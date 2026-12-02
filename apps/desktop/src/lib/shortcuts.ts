@@ -307,9 +307,11 @@ function onKey(e: KeyboardEvent) {
     goToTab(0);
     app.view = "settings";
   } else if (matches(e, "search") && !term && !inFiles(e)) {
+    // En Keychain busca credenciales; en cualquier otro lado, hosts.
+    const keys = app.view === "keychain";
     goToTab(0);
-    app.view = "hosts";
-    setTimeout(() => document.querySelector<HTMLInputElement>("[data-host-search]")?.focus(), 30);
+    if (!keys) app.view = "hosts";
+    setTimeout(() => document.querySelector<HTMLInputElement>(keys ? "[data-key-search]" : "[data-host-search]")?.focus(), 30);
   } else if (matches(e, "lock")) api.lock();
   else handled = false;
 

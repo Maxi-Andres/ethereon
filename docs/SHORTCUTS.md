@@ -28,7 +28,7 @@ it warns and the previous one is kept. That's also where you choose where the fo
 | `Ctrl Tab` / `Ctrl Shift Tab` ✎ | Next / previous tab |
 | `Ctrl 1` … `Ctrl 9` | Go to tab N (`Ctrl 1` is the vault) |
 | `Ctrl B` ✎ | Show or hide the sidebar (in a terminal, it floats on top) |
-| `Ctrl F` ✎ | Search hosts |
+| `Ctrl F` ✎ | Search hosts (in Keychain: credentials) |
 | `Ctrl N` ✎ | New host. In Keychain: new credential |
 | `Ctrl ,` ✎ | Settings |
 | `Ctrl Shift L` ✎ | Lock the vault |

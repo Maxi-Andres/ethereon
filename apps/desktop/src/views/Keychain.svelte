@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Copy, Eye, EyeOff, FileKey, KeyRound, Pencil, Plus, UserRound } from "@lucide/svelte";
+  import { Copy, Eye, EyeOff, FileKey, KeyRound, Pencil, Plus, Search, UserRound } from "@lucide/svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import Drawer from "../components/Drawer.svelte";
   import Select from "../components/Select.svelte";
@@ -9,6 +9,15 @@
   import { copyPlain, copySecret, graceText, reveal } from "../lib/secrets";
 
   let editing = $state<CredView | null | undefined>(undefined);
+
+  // Buscar (Ctrl F, como en Hosts): por nombre, usuario, tipo, los hosts que la usan y la nota.
+  let query = $state("");
+  const creds = $derived(
+    (app.snap?.credentials ?? []).filter((c) => {
+      const q = query.trim().toLowerCase();
+      return !q || [c.id, c.username, KIND_LABEL[c.kind], c.note, ...c.used_by].some((x) => x?.toLowerCase().includes(q));
+    }),
+  );
   let id = $state("");
   let kind = $state<CredKind>("password");
   let secret = $state("");
@@ -104,6 +113,10 @@
     <h1>Keychain</h1>
     <span class="sub">Agents only see these names. You can view or copy a secret with the master password.</span>
     <span class="grow"></span>
+    <div class="search inbox">
+      <Search size={14} />
+      <input placeholder="Search (Ctrl F)" bind:value={query} data-key-search onkeydown={(e) => e.key === "Escape" && (query = "")} />
+    </div>
     <button class="btn" onclick={importKey}><FileKey size={14} /> Import key file</button>
     <button class="btn primary" onclick={() => edit(null)}><Plus size={15} /> New credential</button>
   </div>
@@ -119,7 +132,7 @@
       <table class="list">
         <thead><tr><th>Name</th><th>User</th><th>Type</th><th>Used by</th><th>Note</th><th></th></tr></thead>
         <tbody>
-          {#each app.snap.credentials as c (c.id)}
+          {#each creds as c (c.id)}
             <tr class="click" onclick={() => edit(c)}>
               <td class="mono">{c.id}</td>
               <td class="mono muted">{c.username || "—"}</td>
@@ -137,6 +150,9 @@
               </td>
             </tr>
           {/each}
+          {#if !creds.length}
+            <tr><td colspan="6" class="faint none">Nothing matches “{query}”.</td></tr>
+          {/if}
         </tbody>
       </table>
     </div>
@@ -210,6 +226,14 @@
 {/if}
 
 <style>
+  .search {
+    width: 220px;
+    flex: none;
+  }
+  .none {
+    text-align: center;
+    padding: 22px;
+  }
   .note {
     max-width: 260px;
   }

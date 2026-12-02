@@ -41,7 +41,7 @@ export const ACTIONS: { id: Action; label: string; def: string }[] = [
     def: "Ctrl+Shift+Arrows",
   },
   { id: "sidebar", label: "Show or hide the sidebar", def: "Ctrl+B" },
-  { id: "search", label: "Search hosts", def: "Ctrl+F" },
+  { id: "search", label: "Search hosts (in Keychain: credentials)", def: "Ctrl+F" },
   { id: "settings", label: "Settings", def: "Ctrl+," },
   { id: "lock", label: "Lock the vault", def: "Ctrl+Shift+L" },
   { id: "save", label: "Save the open form (host, group, credential)", def: "Ctrl+S" },

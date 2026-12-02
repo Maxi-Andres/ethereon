@@ -256,7 +256,11 @@
     height: 19px;
     margin-left: auto;
     border-radius: 50%;
-    background: var(--term-bg);
+    /* Tambien va sobre el borde: igual que la pastilla, sobre --float para que no se vea la
+       linea atras de la X. */
+    background:
+      linear-gradient(var(--term-bg), var(--term-bg)),
+      var(--float, var(--panel));
     color: var(--text-3);
     opacity: 0;
     transition: opacity 0.12s;

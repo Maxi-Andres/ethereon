@@ -24,6 +24,20 @@ const quote = (f: string) => {
 };
 
 /** La lista de fuentes para xterm: la elegida (o la del tema), los iconos y los respaldos. */
+/** La fuente de una terminal, con un nombre al final que es solo de ella. Con WebGL, xterm
+ *  comparte el atlas de letras entre las terminales con la misma configuracion (fuente,
+ *  tamaño, colores): cuando una lo rehacia (al mostrarse, moverse o cambiar de tamaño) las
+ *  otras quedaban apuntando a letras que se habian movido y dibujaban basura ("letras
+ *  cruzadas") hasta redibujarse enteras. Con un nombre distinto cada una tiene el suyo. Esa
+ *  fuente no existe, asi que nunca se usa para dibujar: las de adelante tienen todo. */
+const atlasIds = new WeakMap<object, number>();
+let nextAtlas = 0;
+export function atlasFont(term: object): string {
+  let id = atlasIds.get(term);
+  if (id == null) atlasIds.set(term, (id = ++nextAtlas));
+  return `${termFont()}, "ethereon-atlas-${id}"`;
+}
+
 export function termFont(): string {
   const theme = cssVar("--mono");
   const chosen = prefs.term.fontFamily?.trim();

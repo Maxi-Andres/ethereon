@@ -333,10 +333,10 @@ pub async fn host_trace(s: State<'_, AppState>, name: String) -> R<ethereon_core
     s.broker.trace(&name).await
 }
 
-/// Traceroute a todos los hosts de red, para el mapa.
+/// Traceroute a todos los hosts de red, para el mapa (o solo a los de esos grupos).
 #[tauri::command]
-pub async fn trace_all(s: State<'_, AppState>) -> R<Vec<ethereon_core::broker::Trace>> {
-    s.broker.trace_all().await
+pub async fn trace_all(s: State<'_, AppState>, groups: Option<Vec<String>>) -> R<Vec<ethereon_core::broker::Trace>> {
+    s.broker.trace_all(groups.as_deref()).await
 }
 
 /// Abre un link en el navegador (por ejemplo, el que manda Tailscale SSH para autorizar un

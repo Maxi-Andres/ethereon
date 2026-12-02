@@ -125,15 +125,19 @@
     void crowd;
     tick().then(measure);
   });
-  onMount(() => {
-    // La rueda (vertical) desplaza la fila. No pasiva: si no, no se puede frenar el scroll.
+  // La rueda (vertical) desplaza la fila. No pasiva: si no, no se puede frenar el scroll. Con
+  // un efecto y no al montar: con el vault bloqueado la fila todavia no existe (fallaba ahi y
+  // despues de desbloquear la rueda no la movia).
+  $effect(() => {
+    const el = tabsEl;
+    if (!el) return;
     const wheel = (e: WheelEvent) => {
       if (!scrollable || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
       e.preventDefault();
-      tabsEl.scrollLeft += e.deltaY;
+      el.scrollLeft += e.deltaY;
     };
-    tabsEl.addEventListener("wheel", wheel, { passive: false });
-    return () => tabsEl.removeEventListener("wheel", wheel);
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
   });
   // La pestaña que se ve queda a la vista (no mientras se arrastra: ahi manda el mouse).
   $effect(() => {

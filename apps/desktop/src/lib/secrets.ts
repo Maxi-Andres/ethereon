@@ -3,7 +3,15 @@
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { api, type Host, type Revealed } from "./api";
 import { prompt } from "./confirm.svelte";
-import { toast } from "./state.svelte";
+import { app, toast } from "./state.svelte";
+
+/** "It isn't asked again for 5 minutes" / "It's asked every time", segun Settings → Security. */
+export function graceText(): string {
+  const m = app.snap?.settings.reveal_grace_minutes ?? 5;
+  if (!m) return "It's asked every time";
+  const t = m >= 60 && m % 60 === 0 ? `${m / 60} hour${m === 60 ? "" : "s"}` : `${m} minute${m === 1 ? "" : "s"}`;
+  return `It isn't asked again for ${t}`;
+}
 
 /** A los cuantos ms se borra del portapapeles un secreto copiado. */
 const CLEAR_MS = 30_000;
@@ -17,7 +25,7 @@ export async function reveal(id: string): Promise<Revealed | null> {
   }
   const pw = await prompt({
     title: "Master password",
-    body: "To view or copy a stored secret. It isn't asked again for 5 minutes.",
+    body: `To view or copy a stored secret. ${graceText()} (Settings → Security).`,
     placeholder: "Master password",
     secret: true,
     confirm: "Unlock",

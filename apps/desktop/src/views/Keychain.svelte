@@ -6,7 +6,7 @@
   import { api, KIND_LABEL, type CredKind, type CredView, type Revealed } from "../lib/api";
   import { app, attempt, toast } from "../lib/state.svelte";
   import { ask } from "../lib/confirm.svelte";
-  import { copyPlain, copySecret, reveal } from "../lib/secrets";
+  import { copyPlain, copySecret, graceText, reveal } from "../lib/secrets";
 
   let editing = $state<CredView | null | undefined>(undefined);
   let id = $state("");
@@ -179,7 +179,7 @@
             <button class="icon-btn" title="Copy passphrase" onclick={() => copyOf(c, "passphrase")}><Copy size={14} /></button>
           </span>
         {/if}
-        <span class="hint">Asks for the master password, then not again for 5 minutes. A copied secret is cleared from the clipboard after 30 s.</span>
+        <span class="hint">Asks for the master password. {graceText()}. A copied secret is cleared from the clipboard after 30 s.</span>
       </div>
     {/if}
     {#if isKey}

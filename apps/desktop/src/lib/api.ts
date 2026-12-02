@@ -202,6 +202,8 @@ export interface Settings {
   keep_alive_minutes: number;
   /** 0 a 100; 0 = mudo. */
   sound_volume: number;
+  /** Minutos que ver o copiar un secreto no vuelve a pedir la contraseña maestra; 0 = siempre. */
+  reveal_grace_minutes: number;
 }
 
 /** El archivo de "Export settings" (ver export.rs). `app` y `ui` los arma y los lee la interfaz. */
@@ -362,7 +364,8 @@ export const api = {
   hostTest: (name: string) => invoke<SshError | null>("host_test", { name }),
   hostDiagnose: (name: string, count?: number) => invoke<Diagnosis>("host_diagnose", { name, count: count ?? null }),
   hostTrace: (name: string) => invoke<Trace>("host_trace", { name }),
-  traceAll: () => invoke<Trace[]>("trace_all"),
+  /** Sin `groups`, a todos los hosts de red; con, solo a los de esos grupos ("" = sin grupo). */
+  traceAll: (groups?: string[] | null) => invoke<Trace[]>("trace_all", { groups: groups ?? null }),
   /** Los puertos serie de esta PC. */
   serialPorts: () => invoke<SerialPortInfo[]>("serial_ports"),
   openLink: (url: string) => invoke<void>("open_link", { url }),

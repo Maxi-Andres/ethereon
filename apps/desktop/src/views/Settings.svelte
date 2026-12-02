@@ -406,6 +406,9 @@
         <div class="field">Keep idle SSH connections
           <DurationInput label="Keep idle SSH connections" min={1} bind:minutes={s.keep_alive_minutes} />
         </div>
+        <div class="field">Ask for the master password again to view a secret after <span class="hint">0 = every time. Locking the vault also asks again.</span>
+          <DurationInput label="Ask again to view a secret after" bind:minutes={s.reveal_grace_minutes} />
+        </div>
         <div class="chk"><Switch bind:checked={s.audit_output}>Save the (masked) output in the audit log, not only its hash</Switch></div>
       </div>
       <div><button class="btn primary" onclick={saveSettings}>Save</button></div>

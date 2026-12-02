@@ -50,6 +50,10 @@ pub struct Settings {
     /// Volumen de los sonidos (el de un pedido de aprobacion), de 0 a 100; 0 = mudo. Aca y
     /// no en la interfaz: si el agente pudiera silenciarlo, un pedido pasaria sin que lo oigas.
     pub sound_volume: u8,
+    /// Minutos que ver o copiar un secreto en la app no vuelve a pedir la contrasena maestra
+    /// (0 = la pide cada vez). En el vault: si el agente pudiera alargarlo, le serviria a quien
+    /// use la PC mientras tanto.
+    pub reveal_grace_minutes: u64,
 }
 
 impl Default for Settings {
@@ -61,6 +65,7 @@ impl Default for Settings {
             audit_output: false,
             keep_alive_minutes: 5,
             sound_volume: 70,
+            reveal_grace_minutes: 5,
         }
     }
 }

@@ -297,9 +297,10 @@ pub struct Broker {
     rate: Mutex<HashMap<String, VecDeque<Instant>>>,
     alerts: Mutex<Vec<Alert>>,
     last_ui: Mutex<Instant>,
-    /// Hasta cuando se pueden ver secretos sin volver a pedir la contrasena maestra
-    /// (`reveal`). Se borra al bloquear.
-    reveal_until: Mutex<Option<Instant>>,
+    /// Cuando se dio la contrasena maestra para ver secretos (`reveal`). Vale lo que diga
+    /// `Settings::reveal_grace_minutes`, contado desde aca: si se acorta (o se pone en 0),
+    /// vale enseguida. Se borra al bloquear.
+    revealed_at: Mutex<Option<Instant>>,
     seq: AtomicU64,
     /// Comandos del agente corriendo ahora (para no actualizar en el medio).
     running: AtomicUsize,
@@ -343,8 +344,6 @@ async fn timed<T>(deadline: tokio::time::Instant, f: impl std::future::Future<Ou
 /// Cuanto espera el login de una consola serial antes de abrir su terminal igual.
 const SERIAL_OPEN_WAIT: Duration = Duration::from_secs(6);
 
-/// Cuanto dura la contrasena maestra para ver secretos (`Broker::reveal`).
-pub const REVEAL_GRACE: Duration = Duration::from_secs(5 * 60);
 
 /// Una credencial en claro (ver `Broker::reveal`). Se borra de memoria al soltarla.
 #[derive(Clone, Debug, Serialize, zeroize::Zeroize, zeroize::ZeroizeOnDrop)]
@@ -373,7 +372,7 @@ impl Broker {
             rate: Default::default(),
             alerts: Default::default(),
             last_ui: Mutex::new(Instant::now()),
-            reveal_until: Mutex::new(None),
+            revealed_at: Mutex::new(None),
             seq: AtomicU64::new(1),
             running: AtomicUsize::new(0),
             locks: AtomicUsize::new(0),
@@ -461,7 +460,7 @@ impl Broker {
     /// estaba esperando aprobacion.
     pub async fn lock(&self) {
         let was = self.open.lock().unwrap().take().is_some();
-        *self.reveal_until.lock().unwrap() = None;
+        *self.revealed_at.lock().unwrap() = None;
         self.locks.fetch_add(1, Ordering::SeqCst);
         self.pool.lock().await.clear();
         self.close_serial(|_| true);
@@ -488,17 +487,17 @@ impl Broker {
     }
 
     /// Una credencial en claro, para verla o copiarla desde la interfaz (como Bitwarden).
-    /// Pide la contrasena maestra salvo que se haya dado hace menos de `REVEAL_GRACE`.
+    /// Pide la contrasena maestra salvo que se haya dado hace menos de lo que diga
+    /// `Settings::reveal_grace_minutes` (0 = la pide cada vez).
     /// Solo la llama un comando de la interfaz: nada del agente (`mcp.rs`, `agent_*`) llega
     /// aca, y queda en la auditoria.
     pub fn reveal(&self, id: &str, password: Option<&str>) -> Result<Revealed> {
         if !self.is_unlocked() {
             return Err(Error::Locked);
         }
-        let fresh = self.reveal_until.lock().unwrap().is_some_and(|t| Instant::now() < t);
-        if !fresh {
+        if !self.reveal_unlocked() {
             self.verify_password(password.unwrap_or(""))?;
-            *self.reveal_until.lock().unwrap() = Some(Instant::now() + REVEAL_GRACE);
+            *self.revealed_at.lock().unwrap() = Some(Instant::now());
         }
         let r = self.read(|d| {
             d.credentials.iter().find(|c| c.id == id).map(|c| Revealed {
@@ -521,7 +520,8 @@ impl Broker {
 
     /// Si `reveal` puede responder sin pedir la contrasena maestra ahora.
     pub fn reveal_unlocked(&self) -> bool {
-        self.reveal_until.lock().unwrap().is_some_and(|t| Instant::now() < t)
+        let grace = self.read(|d| d.settings.reveal_grace_minutes).unwrap_or(0);
+        grace > 0 && self.revealed_at.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_secs(grace * 60))
     }
 
     /// Marca uso de la interfaz (posterga el autobloqueo). El agente no lo posterga.
@@ -1931,6 +1931,11 @@ const TRACE_TIMEOUT: Duration = Duration::from_millis(1500);
 /// Cuantos traceroutes corren a la vez en el mapa de red.
 const TRACE_PARALLEL: usize = 6;
 
+/// El host esta en alguno de esos grupos ("" = sin grupo). Sin lista, entran todos.
+fn in_groups(h: &Host, groups: Option<&[String]>) -> bool {
+    groups.is_none_or(|g| g.iter().any(|x| x.as_str() == h.group.as_deref().unwrap_or("")))
+}
+
 impl Broker {
     /// Abre el explorador de archivos de un host con su protocolo (SFTP, SCP o FTP/FTPS).
     /// Solo para la persona; el agente pasa archivos por `agent_download` / `agent_upload`.
@@ -2051,10 +2056,11 @@ impl Broker {
 
     /// Traceroute a todos los hosts de red, de a `TRACE_PARALLEL`. Los que fallan vienen con
     /// `error`. Con un host por camino la interfaz arma el arbol (las ramas comunes se juntan).
-    pub async fn trace_all(&self) -> Result<Vec<Trace>> {
+    /// Con `groups`, solo a los hosts de esos grupos ("" = los que no tienen grupo).
+    pub async fn trace_all(&self, groups: Option<&[String]>) -> Result<Vec<Trace>> {
         self.touch_ui();
         let names = self.known_ips().await?;
-        let hosts: Vec<String> = self.read(|d| d.hosts.iter().filter(|h| !h.is_serial()).map(|h| h.name.clone()).collect())?;
+        let hosts: Vec<String> = self.read(|d| d.hosts.iter().filter(|h| !h.is_serial() && in_groups(h, groups)).map(|h| h.name.clone()).collect())?;
         let sem = Arc::new(tokio::sync::Semaphore::new(TRACE_PARALLEL));
         let res = futures_util::future::join_all(hosts.iter().map(|n| {
             let sem = sem.clone();
@@ -2400,5 +2406,64 @@ mod tests {
         let old: Policy = serde_json::from_str(r#"{"mode":"guarded","allow":[],"deny":[]}"#).unwrap();
         assert!(!old.files);
         assert_eq!(old.max_file_kb, 1024);
+    }
+
+    #[test]
+    fn trace_groups_filter() {
+        let h = |g: Option<&str>| Host { name: "x".into(), group: g.map(Into::into), ..Default::default() };
+        let rack = vec!["Rack-OT".to_string()];
+        let none = vec!["".to_string()];
+        assert!(in_groups(&h(Some("Rack-OT")), None));
+        assert!(in_groups(&h(Some("Rack-OT")), Some(&rack)));
+        assert!(!in_groups(&h(None), Some(&rack)));
+        assert!(in_groups(&h(None), Some(&none)));
+        assert!(!in_groups(&h(Some("Rack-OT")), Some(&[])));
+    }
+
+    /// Ver un secreto pide la contrasena maestra; despues no, por lo que diga el ajuste. Con 0
+    /// la pide siempre, y acortarlo vale enseguida (aunque ya se la haya dado).
+    #[test]
+    fn reveal_grace_follows_the_setting() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = Broker::new(dir.path().to_path_buf(), Arc::new(Quiet));
+        b.create("tester-pass-123").unwrap();
+        b.write(|d| {
+            d.credentials.push(Credential {
+                id: "k".into(),
+                kind: CredentialKind::Password,
+                username: String::new(),
+                secret: "s3cret-pass".into(),
+                passphrase: String::new(),
+                certificate: String::new(),
+                note: String::new(),
+            });
+            Ok(())
+        })
+        .unwrap();
+        let grace = |m: u64| {
+            b.write(|d| {
+                d.settings.reveal_grace_minutes = m;
+                Ok(())
+            })
+            .unwrap()
+        };
+        // Por defecto, 5 minutos: la primera vez la pide, la segunda no.
+        assert!(b.reveal("k", None).is_err());
+        assert!(b.reveal("k", Some("wrong-password")).is_err());
+        assert_eq!(b.reveal("k", Some("tester-pass-123")).unwrap().secret, "s3cret-pass");
+        assert!(b.reveal_unlocked());
+        assert!(b.reveal("k", None).is_ok());
+        // En 0 la vuelve a pedir enseguida, y cada vez.
+        grace(0);
+        assert!(!b.reveal_unlocked());
+        assert!(b.reveal("k", None).is_err());
+        assert!(b.reveal("k", Some("tester-pass-123")).is_ok());
+        assert!(b.reveal("k", None).is_err());
+        // Al bloquear tambien se olvida.
+        grace(60);
+        b.reveal("k", Some("tester-pass-123")).unwrap();
+        assert!(b.reveal_unlocked());
+        tokio::runtime::Runtime::new().unwrap().block_on(b.lock());
+        assert!(!b.reveal_unlocked());
     }
 }

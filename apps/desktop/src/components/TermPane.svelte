@@ -14,7 +14,7 @@
   import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
   import { cssVar } from "../lib/themes";
   import { highlightOf, tabStyle } from "../lib/hostcolors.svelte";
-  import { boldWeight, termFont } from "../lib/termfonts";
+  import { atlasFont, boldWeight, termFont } from "../lib/termfonts";
   import "../lib/sixel";
   import { adopt, drop, own, type Live } from "../lib/live";
   import { watchCwd } from "../lib/cwd";
@@ -295,7 +295,7 @@
     if (!term) return;
     term.options.theme = theme();
     L?.hl?.setPalette(hlColors());
-    term.options.fontFamily = termFont();
+    term.options.fontFamily = atlasFont(term);
     term.options.fontWeightBold = boldWeight();
     term.options.fontSize = fontSize();
     fitNow();
@@ -321,7 +321,7 @@
   // poner la misma fuente no hace nada, por eso se cambia un instante y se devuelve.
   const refont = () => {
     if (!term) return;
-    const f = termFont();
+    const f = atlasFont(term);
     term.options.fontFamily = "monospace";
     term.options.fontFamily = f;
     term.options.fontWeightBold = boldWeight();
@@ -505,6 +505,8 @@
         allowNonHttpProtocols: false,
       },
     });
+    // Su propio atlas de letras (ver atlasFont), antes de abrirla.
+    t.options.fontFamily = atlasFont(t);
     const f = new FitAddon();
     t.loadAddon(f);
     t.open(el);
@@ -641,6 +643,26 @@
       });
     else if (now) queueMicrotask(() => term.refresh(0, term.rows - 1));
     wasShown = now;
+  });
+
+  // Cuando otra terminal se monta al lado (nueva, o movida desde otra pestaña o panel), las
+  // que ya se veian se redibujan enteras. El atlas ya no es compartido (ver atlasFont), asi
+  // que no hace falta rehacerlo: es solo por las dudas, y es barato.
+  function onRepaint() {
+    if (!term || !shown) return;
+    term.refresh(0, term.rows - 1);
+  }
+  onMount(() => {
+    window.addEventListener("ethereon:repaint", onRepaint);
+    // Dos veces: enseguida y cuando la nueva ya dibujo su primer cuadro con su tamaño final.
+    const ask = () => window.dispatchEvent(new Event("ethereon:repaint"));
+    const a = setTimeout(ask, 60);
+    const b = setTimeout(ask, 450);
+    return () => {
+      clearTimeout(a);
+      clearTimeout(b);
+      window.removeEventListener("ethereon:repaint", onRepaint);
+    };
   });
   onDestroy(() => {
     window.removeEventListener("themechange", onTheme);

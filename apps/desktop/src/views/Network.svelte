@@ -11,25 +11,50 @@
   let traces = $state<Trace[] | null>(null);
   let running = $state(false);
   let took = $state(0);
-  let group = $state("");
   let testing = $state<Host | null>(null);
 
   const netHosts = $derived((app.snap?.hosts ?? []).filter((h) => h.transport !== "serial"));
   const groups = $derived([...new Set(netHosts.map((h) => h.group ?? ""))].sort());
-  const shown = $derived(
-    (traces ?? []).filter((t) => {
-      if (!group) return true;
-      const h = netHosts.find((x) => x.name === t.host);
-      return (h?.group ?? "") === (group === "—" ? "" : group);
-    }),
-  );
+
+  // ---- que mapear: todos o un grupo, elegido antes de trazar (y recordado). Solo es una
+  // comodidad de la interfaz, por eso va en el WebView y no en el vault. "" = todos; "—" = los
+  // que no tienen grupo (el valor vacio ya es "todos").
+  const KEY = "ethereon.net.group";
+  let picked = $state(load());
+  function load(): string {
+    try {
+      return localStorage.getItem(KEY) ?? "";
+    } catch {
+      return "";
+    }
+  }
+  $effect(() => {
+    try {
+      localStorage.setItem(KEY, picked);
+    } catch {}
+  });
+  /** El grupo elegido como lo guarda el vault ("" = sin grupo), o null si son todos o si el
+   *  grupo ya no existe (lo borraron o le cambiaron el nombre). */
+  const sel = $derived.by(() => {
+    const g = picked === "—" ? "" : picked;
+    return picked && groups.includes(g) ? g : null;
+  });
+  const all = $derived(sel === null);
+  const inSel = (h: Host | undefined) => all || (h?.group ?? "") === sel;
+  const targets = $derived(netHosts.filter(inSel));
+
+  const shown = $derived((traces ?? []).filter((t) => inSel(netHosts.find((x) => x.name === t.host))));
+  /** Lo que se ve ya esta trazado (si se eligio otro grupo despues, hay que trazar de nuevo). */
+  const covered = $derived(!!traces && targets.every((h) => traces!.some((t) => t.host === h.name)));
   const failed = $derived(shown.filter((t) => t.error || !t.reached));
 
   async function run() {
     running = true;
     const t0 = performance.now();
     try {
-      traces = await api.traceAll();
+      const got = await api.traceAll(all ? null : [sel!]);
+      // Se suman a lo ya trazado de otros grupos, asi cambiar de grupo no lo pierde.
+      traces = [...(traces ?? []).filter((t) => !got.some((g) => g.host === t.host)), ...got];
     } catch (e) {
       toast(String(e), true);
     }
@@ -43,21 +68,26 @@
 </script>
 
 <div class="page">
-  <div class="page-head">
+  <div class="page-head net-head">
     <h1>Network</h1>
     <span class="sub">The route from this PC to every host, merged where the paths share routers. And a TFTP server for network gear.</span>
     <span class="grow"></span>
-    {#if groups.length > 1 && traces}
+    <div class="actions">
+    {#if groups.length > 1}
       <div class="grp">
         <Select
-          bind:value={group}
-          options={[{ value: "", label: "All groups" }, ...groups.map((g) => ({ value: g || "—", label: g || "No group" }))]}
+          bind:value={picked}
+          options={[
+            { value: "", label: "All groups", hint: `${netHosts.length}` },
+            ...groups.map((g) => ({ value: g || "—", label: g || "No group", hint: `${netHosts.filter((h) => (h.group ?? "") === g).length}` })),
+          ]}
         />
       </div>
     {/if}
-    <button class="btn primary" onclick={run} disabled={running || !netHosts.length}>
-      {#if running}<LoaderCircle size={14} class="spin" /> Tracing {netHosts.length} hosts…{:else}<Route size={14} /> {traces ? "Trace again" : "Map the network"}{/if}
+    <button class="btn primary map-btn" onclick={run} disabled={running || !targets.length}>
+      {#if running}<LoaderCircle size={14} class="spin" /> Tracing {targets.length} host{targets.length === 1 ? "" : "s"}…{:else}<Route size={14} /> {covered ? "Trace again" : "Map the network"}{/if}
     </button>
+    </div>
   </div>
 
   {#if !netHosts.length}
@@ -71,7 +101,7 @@
       <Network size={30} />
       <h3>{running ? "Tracing…" : "Map your network"}</h3>
       <div>
-        Runs a traceroute to each of your {netHosts.length} hosts (6 at a time) and draws the tree with the latency of each hop.
+        Runs a traceroute to each of {all ? "your" : "the"} {targets.length} host{targets.length === 1 ? "" : "s"}{all ? "" : ` in ${sel || "No group"}`} (6 at a time) and draws the tree with the latency of each hop.
         Routers that are hosts in the vault show by name. Click a host to test it.
       </div>
     </div>
@@ -104,8 +134,32 @@
 {/if}
 
 <style>
+  /* Con la ventana angosta la fila no entraba y el boton quedaba afuera ("the netw"). El
+     desplegable y el boton van juntos y no se achican: si no hay lugar, bajan a la linea de
+     abajo (a la derecha). La descripcion se acomoda en el espacio que quede. */
+  .net-head {
+    flex-wrap: wrap;
+    row-gap: 10px;
+  }
+  .net-head .sub {
+    flex: 1 1 260px;
+    min-width: 0;
+  }
+  .net-head .grow {
+    display: none;
+  }
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: none;
+    margin-left: auto;
+  }
   .grp {
     width: 180px;
+  }
+  .map-btn {
+    white-space: nowrap;
   }
   .tftp-wrap {
     margin-top: 18px;

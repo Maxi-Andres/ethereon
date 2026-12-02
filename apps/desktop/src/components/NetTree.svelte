@@ -263,8 +263,10 @@
     font-size: 10.5px;
     fill: var(--text-3);
   }
+  /* Va sobre la esquina del nodo: con la ventana translucida --panel dejaba ver el borde
+     atras del numero. --float es casi opaco (el de los menus), como las pastillas. */
   .hop circle {
-    fill: var(--panel);
+    fill: var(--float, var(--panel));
     stroke: var(--line-strong);
   }
   .hop text {

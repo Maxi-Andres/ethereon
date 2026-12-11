@@ -14,7 +14,7 @@
   import { prefs, pretty } from "../lib/prefs.svelte";
   import Scramble from "./Scramble.svelte";
   import { onMount } from "svelte";
-  import { app, attempt, closeMember, closeTab, goToTab, openApprovals, rememberVaultView, toggleSidebar } from "../lib/state.svelte";
+  import { app, attempt, closeMember, closeTab, goToTab, hasEtherm, openApprovals, openEtherm, rememberVaultView, toggleSidebar } from "../lib/state.svelte";
   import { flipMs, pop } from "../lib/motion";
   import { flip } from "svelte/animate";
   import { tick } from "svelte";
@@ -371,6 +371,9 @@
    *  empezar uno nuevo (una terminal sola; un mosaico se suma a uno que ya existe). */
   const groupTargets = $derived(menuTab && !menuMember ? app.terms.filter((g) => g !== menuTab && g.members && !g.layout && canGroup(menuTab!, g)) : []);
   const canNewGroup = $derived(!!menuTab && !menuMember && !menuTab.members && !menuTab.sftp && !menuTab.approvals);
+  // "Open in Etherm" en el menu de una pestaña local, si Etherm esta.
+  let etherm = $state(false);
+  hasEtherm().then((v) => (etherm = v));
   function toggle(field: "locked" | "collapsed") {
     const t = menuTab;
     menu = null;
@@ -527,6 +530,16 @@
             menu = null;
             if (t) t.highlight = !highlightOf(t);
           }}>{hlOn ? "Turn off syntax highlighting" : "Turn on syntax highlighting"}</button
+        >
+      {/if}
+      {#if hlTab?.local && etherm}
+        <button
+          role="menuitem"
+          onclick={() => {
+            const t = hlTab;
+            menu = null;
+            if (t) openEtherm(t.local, t.cwd);
+          }}>Open in Etherm</button
         >
       {/if}
       {#if menuGroup}

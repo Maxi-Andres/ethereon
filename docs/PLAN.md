@@ -19,11 +19,12 @@ a single small process remains in the tray that keeps serving the agent.
 | # | Stage | Delivers | Verification | Status |
 |---|---|---|---|---|
 | 1 | Vault, hosts, `run`, masking and audit | `crates/ethereon-core`: `vault`, `model`, `ssh`, `mask`, `audit`, `mcp`, `broker`. Bastion jumps, TOFU fingerprints, sudo via stdin, connection pool, auto-lock, master switch, per-device tokens | 20 unit tests. `tests/acceptance.rs` against two containers (bastion + internal): the spec's 5 tests, plus MCP over real HTTP | Done |
-| 2 | Rules and approvals | `shell` (parser for pipes, `;`, `$( )`, backticks, `sh -c`, `eval`, `find -exec`, `sudo`, `xargs`, braces), `policy` (read-only, approval, free, no agent; global list; time, output and commands-per-minute limits), approval queue with approve, reject, per-session pattern and edit | `shell` and `policy` tests. Edited approval tested from the interface with sudo and a jump | Done |
+| 2 | Rules and approvals | `shell` (parser for pipes, `;`, `$( )`, backticks, `sh -c`, `eval`, `find -exec`, `sudo`, `xargs`, braces), `policy` (inspect, approval, free, no agent; global list; time, output and commands-per-minute limits), approval queue with approve, reject and edit | `shell` and `policy` tests. Edited approval tested from the interface with sudo and a jump | Done |
 | 3 | Server mode for multiple PCs | Headless `ethereon-server` binary with the same `Broker`; HTTPS (rustls) with its own or a Let's Encrypt certificate; minimal web interface or the desktop one connected remotely to unlock and approve; push to the phone (ntfy) | See "Stage 3" below | Pending. Already there: per-device tokens with expiry, allowed hosts and immediate revocation; the MCP transport is HTTP |
 | 4 | Full interface with terminal | Svelte 5: Termius-style hosts by group, keychain, rules with "test a command", approvals, agents, audit with verification and export, settings. xterm.js terminal over PTY. Four themes (Default, Warp, Poolsuite FM, Haze) with 25 palettes. Custom title bar with Termius-style tabs, keyboard shortcuts, and the window comes back with the same position, size and maximized state. Import `~/.ssh/config`, key files and Bitwarden; export OpenSSH (Termius), Bitwarden, CSV, JSON and encrypted backup | `svelte-check` clean. Screenshots of each view and of the four themes driving the WebView through DevTools. Terminal tested through the bastion | Done |
 | 5 | Publishing | GitHub repo, CI (`desktop.yml`: tests, types and build), Release by tag with signed installer and automatic updates (`updater.rs`) | The first push runs the full CI | Done. The `TAURI_SIGNING_PRIVATE_KEY` secret is loaded and releases publish `latest.json` |
 | 6 | Serial console | `serial.rs`: second transport (console cable for switches, APs, routers). `Host::transport` (SSH or Serial, old vaults are read as SSH) with port, baud rate, 8N1, prompt pattern, timeout and login and `enable` credentials. Prompt-based `exec` (no exit code: reads up to the prompt, discards the echo, answers `--More--`), one port per host shared between the terminal and the agent, closed on lock. Same rules, approvals, masking and audit; base read-only list for network gear (`show`, `display`, `get`...), replaceable by the host's or group's. Form with SSH / Serial selector and port list; raw terminal | `serial` tests on a fake in-memory port (prompt, pagers, login, `enable`, timeout, truncation) and an end-to-end one in `broker` (login + `enable` + masked command, read-only, no port in `list_hosts`). **Not tested with real hardware**: see "Pending" | Code done; still needs testing with a cable |
+| 7 | Etherm, native terminal | `apps/etherm`: Win32 window + ConPTY + `alacritty_terminal` + a refterm-style Direct3D 11 renderer (glyph atlas, one pixel shader). PowerShell, Git Bash, WSL, cmd. The user's athanor style with live reload, Sixel, output highlighting, links, search, zoom, performance panel. See [apps/etherm/README.md](../apps/etherm/README.md) | Unit tests (`cargo test -p etherm`). Screenshots of the splash, PSReadLine colors, highlighting, selection, links, Unicode/emoji/Nerd icons, Git Bash, WSL with `less`. 16.5 MB `type`: 10.2 s vs 11.5 s in Windows Terminal, 93 vs 129 MB | Phase 3 done (tag `etherm-v0.3.0`, in `main`): global hotkey in the spare (100x), OSC 133 marks, underline color, tab drag; waiting for the user's test |
 
 ### Pending
 
@@ -34,6 +35,51 @@ Ordered by how much they contribute versus how much they cost.
 | Test the serial console with a real device | 6 | It was written without hardware: plug a cable into a switch and check (a) the port list and the raw terminal, (b) the agent's `run` with login, `enable` and `--More--`, (c) that typing in the terminal while the agent runs a command doesn't break it (they share the port; the agent's command takes the turn but the person's keystrokes also get through), (d) keystroke latency on Windows (the port handles one operation at a time: a write waits up to 50 ms for the ongoing read, `serial::READ_WAIT`). Whatever doesn't fit a device (odd prompt, different pager) is fixed in `serial::PAGERS` or with the host's prompt pattern |
 | Serial console: have the terminal warn if the automatic login failed | 6 | On connect, `test_host` attempts the login and `enable` (`serial::ready`) and the console opens anyway even if there's no prompt (device off, booting); today the reason only ends up in "Show logs" |
 | Serial console: commands that ask for confirmation (`reload`, `write erase`) | 6 | They hit the timeout. If needed, a list of answers to prompts (`[confirm]` → Enter) configurable per host |
+
+### Etherm, a native terminal
+
+The idea: a terminal of my own called Etherm that opens like PowerShell does today, runs PowerShell and
+bash (Git Bash, WSL, cmd too), and is highly optimized like refterm (Casey Muratori's "How fast should an
+unoptimized terminal run?"), and adds what good custom terminals have: output highlighting, links, search.
+
+Phase 1 (Win32 window, ConPTY, `alacritty_terminal`, Direct3D 11 renderer with a glyph atlas and one pixel
+shader, Sixel, highlighting, links, search, zoom, performance panel; 16.5 MB `type`: 10.2 s vs 11.5 s in
+Windows Terminal) and phase 2 were built on the `etherm` branch; phase 3 merged it into `main`. Phase 2 (December 2026):
+
+- Looks like the user's PowerShell inside Ethereon (Neovim theme): Ethereon's title bar with tabs and the
+  bordered panel (`chrome.rs`), one shell per tab (`session.rs`), `#0c0c0c` with JetBrains Mono 14 px
+  embedded, xterm-like cell metrics and box/block glyphs (`glyphs.rs`).
+- The athanor splash is drawn by Etherm itself (`splash.rs`, `sysinfo.rs`), byte for byte what
+  `splash.ps1` prints, before the shell exists; pwsh starts below it.
+- Startup: 113 ms to splash on screen vs 1962 ms for Windows Terminal + pwsh (17x), prompt 1275 vs 2219 ms;
+  with a spare waiting (`etherm --resident`) 34 ms and 102 ms (58x, 22x). 100x is not reachable by a new
+  process on this machine: `CreateProcess` alone takes 33 ms. Full method and proof in
+  [etherm-perf.md](etherm-perf.md).
+
+Phase 3 (December 2026, measured on the desktop: i5-12600KF, local session, 143 Hz, AC):
+
+- Global hotkey (Ctrl+Alt+T, `~/.config/etherm/hotkey` or `ETHERM_HOTKEY`) answered by the spare
+  (`hotkey.rs`): it re-presents the window it already built, no process is created. Against Windows
+  Terminal + pwsh (438 / 1231 / 1456 ms): window 3.4 ms, splash 3.6 ms (342x), prompt on screen 3.6 ms
+  (399x), prompt plus a typed key 13.9 ms (105x; p90 84x, most of it is pwsh's own echo). Without the
+  hotkey a new process still can't pass ~19x for the first frame (23 ms to `main`). Second-machine
+  section in [etherm-perf.md](etherm-perf.md).
+- Normal start: WARP (software Direct3D) for the first frames while the GPU device is created (the
+  NVIDIA device takes ~190 ms): first frame 203 → 58 ms.
+- `etherm --autostart=on|off` registers the spare at logon (HKCU Run). Not enabled.
+- Shell-integration marks (OSC 133, from oh-my-posh's `shell_integration`): a gray/green/red line
+  by each prompt and on the scrollbar, Ctrl+Up/Down jump between prompts, a click selects the output.
+- Underline color (SGR 58/59), tabs reordered by dragging.
+- Fixed: `splash.ps1` took `[Math]::Min(1, $x)` as integers (every day lasted 12 h), and `splash.rs`
+  copied it; test runs and the spare's minute refresh no longer advance the engraving playlist.
+
+| Next | Notes |
+|---|---|
+| Test | Use it as the main PowerShell for a day: typing feel, tabs, search, zoom, `theme`, `etherm wsl` with vim / htop, the hotkey with `etherm --resident`. Decide whether to keep the spare at logon (~310 MB) |
+| The other machine | The work notebook's profile and `splash.ps1` have the phase 2 changes, not phase 3's (Math fix, `shell_integration`, the Etherm cache fix for oh-my-posh's session id) |
+| Startup leftovers | The spare's memory (~310 MB, not trimmed); fewer WARP frames before the switch (the prompt arrives 18 ms later with WARP); oh-my-posh cost per prompt; EcoQoS still on `oh-my-posh.exe` |
+| Later | SSH hosts from the vault (through Ethereon, never a credential to Etherm), tab context menu, splits, default terminal (`ITerminalHandoff`), IME position, UI Automation, splash image stripes when narrowing (reflow) |
+| Releases | Ethereon's installer (`v*`, `desktop.yml`) ships `etherm.exe` next to `ethereon.exe`; `etherm-v*` tags (`etherm.yml`) publish `Etherm-X.Y.Z-setup.exe` (NSIS, `apps/etherm/installer`) and a portable zip, never marked as the repo's latest release (Ethereon's updater reads `releases/latest`). Both installers replace a running Etherm's files by renaming them aside and restart the resident one when autostart points to their folder. Still to check with the first real tags: the runner's NSIS and the bundled `etherm.exe` |
 
 ### Stage 3, how to approach it
 
@@ -50,6 +96,20 @@ Ordered by how much they contribute versus how much they cost.
 
 | Decision | Discarded alternative | Reason |
 |---|---|---|
+| Etherm draws the athanor splash natively and feeds it to the emulator before spawning the shell; the profile skips its own splash under `TERM_PROGRAM=Etherm` | Letting `splash.ps1` draw it | The script runs after .NET, oh-my-posh and the profile: ~2 s. Natively it costs ~3 ms and is in the first frame. ConPTY's `INHERIT_CURSOR` puts the shell below it |
+| Etherm copies Ethereon's Neovim theme (the user's reference), athanor's PxPlus style stays behind `ETHERM_STYLE=athanor` | Athanor's PxPlus look | The screenshot the user asked to match is Ethereon with the Neovim theme |
+| Fonts embedded in the exe (JetBrains Mono, Symbols Nerd Font Mono) and box/block glyphs drawn in software like xterm's customGlyphs | Installed fonts | The look doesn't depend on what's installed; the pixel clock, sigil and bars are seamless |
+| Startup work in parallel (shell thread first, Direct3D and atlases on a thread), shaders compiled in `build.rs`, EcoQoS off for the shell | Sequential init | 248 → 113 ms to the first frame; the background pwsh ran ~3x slower under EcoQoS |
+| Optional spare (`etherm --resident`): a hidden, ready Etherm with pwsh at its prompt takes over the next launch | An instant prompt drawn from a cache | The cached prompt shows stale time and git status; the spare shows the real one in ~100 ms. Opt-in because it costs ~310 MB |
+| Etherm: global hotkey registered by the spare, which re-presents its pre-built window | Opening a new process faster | Creating any process costs 23 ms here (33 ms on the notebook): 100x needs no process on the hot path |
+| Etherm: first frames with WARP, then the GPU device | Waiting for the hardware device | Creating the NVIDIA device takes ~190 ms; WARP ~44 ms, with no blank frame at the switch |
+| Etherm: prompt marks from oh-my-posh's `shell_integration` | Emitting OSC 133 from the profile | The theme already knows where the prompt starts and ends; the profile stays as it was |
+| Exit with `TerminateProcess` | Normal process exit | A DLL sometimes hung on unload and left unkillable processes that locked `etherm.exe` |
+| Etherm: `alacritty_terminal` for the emulation | Writing a VT parser and grid | The renderer is the part worth owning; a complete, tested xterm emulation is months of work |
+| Etherm: Direct3D 11 + DirectWrite, one full-screen pixel shader over a cell buffer (refterm) | wgpu, or Direct2D drawing text runs | No per-glyph geometry, no breaks per color: the frame cost does not depend on the content (0.3 ms) |
+| Etherm: Sixel stored as private-use cells (plane 16) carrying the image id in the foreground color | A separate image list anchored to lines | The image scrolls, goes to history and is erased with the text without tracking anything. Plane 15 is taken by Nerd Font's Material icons |
+| Etherm: answer DA1 like Windows Terminal (`61;4;22`) | `alacritty_terminal`'s VT102 answer | ConPTY strips every color if the terminal does not report color (22) |
+| Etherm: frames paced to the monitor refresh with a high-resolution waitable timer | Relying on `Present` to block | An occluded window does not block on `Present`: it drew 3000 fps and used 16 s of CPU on a 10 s flood (5 s paced) |
 | Tauri 2 + Svelte 5 | Tauri + React (the spec) | It's Haze's stack: same way of working, less JavaScript, and the window is destroyed on close just like there |
 | Rust with `russh` | Go with `x/crypto/ssh` | A single language with Tauri: the broker is a crate the app links, no second process |
 | `russh` with `ring` | `aws-lc-rs` (the default) | `aws-lc-rs` needs NASM to build on Windows |
@@ -60,7 +120,9 @@ Ordered by how much they contribute versus how much they cost.
 | With the vault locked, the MCP answers "locked" as a tool error | Responding 401 | A 401 makes Claude Code attempt an OAuth login that doesn't exist |
 | sudo with `sudo -k -S -p ''` and the password via stdin | `SUDO_ASKPASS`, or the password in the command | It never shows up on the command line or in variables. `-k` forces it to always ask, so it never ends up as input to the command |
 | Rules as lines of text (`rm -r\|-R -f`, `path:.ssh`) | Regular expressions or a JSON per rule | They're read and edited in a textarea; the syntax fits in six lines of help |
-| What can't be analyzed (program in a variable, pipe to a shell, heredocs) is rejected in free and read-only mode, and flagged in approval | Letting it through | It's the way to hide a forbidden command |
+| What can't be analyzed (program in a variable, pipe to a shell, heredocs) is rejected in free and inspect mode, and flagged in approval | Letting it through | It's the way to hide a forbidden command |
+| Inspect mode judges each command by what it does (`intent.rs`: `oc` by verb, `curl` by method and output, `exec` into a pod by the command inside, `redis-cli` by command), and the rest by a base list | A read-only allowlist of program names | The list let `oc get secret` and `oc whoami -t` through and refused `oc exec pod -- ls`, `curl -o /dev/null` or a `/dev/tcp` port test. It's a heuristic (a GET can change a badly made API), so forbidden rules and `path:` still apply first |
+| Approve a request that only looks and let the rest of that kind through on that host for N minutes | "Allow this pattern for the session" | A pattern only matched the same text again; a time window per host covers the real case (many different queries while investigating) and ends on its own |
 | Audit in JSONL with chained HMAC | SQLite | It can be read with any editor, exported by copying the file, and the chain detects deleted or changed lines |
 | Auto-lock counts only interface use | Also counting agent requests | Otherwise, an agent could keep the vault open forever |
 | Terminal: output through a Tauri `Channel` | Global events | It goes only to the window that requested it and, if the window was closed, the send fails and the session ends on its own |

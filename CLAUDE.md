@@ -52,6 +52,7 @@ crates/ethereon-core/src/   broker without a UI
   vault.rs                encrypted file (AES-256-GCM + Argon2id)
   model.rs                what's inside the vault
   shell.rs, policy.rs     command parser and rules
+  intent.rs               Inspect mode: whether a command only looks, by what it does (oc, curl, exec...)
   mask.rs                 output masking
   audit.rs                log with chained HMAC
   ssh.rs                  connections, jumps, fingerprints, exec, PTY
@@ -67,6 +68,8 @@ crates/ethereon-core/tests/ acceptance tests and the test SSH containers
 apps/desktop/src-tauri/   tray, window, UI commands (commands.rs), terminal (SSH, serial and local), files.rs (SFTP),
                           hotkey.rs (global hotkey), conpty/ (Windows Terminal's ConPTY, see its README)
 apps/desktop/src/         UI: views/ (one per section), components/, lib/, styles/
+apps/etherm/               Etherm: native terminal (Win32 + ConPTY + Direct3D 11), see its README; build with
+                          `cargo build -p etherm` (not in the root `cargo test`)
 ```
 
 ## Project rules

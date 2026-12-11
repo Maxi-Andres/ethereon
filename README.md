@@ -36,7 +36,7 @@ credential. It sits in the tray and is lightweight with the window closed.
   the `--More--` prompts and returns the masked output. When there is no prompt to wait for (booting,
   ROMMON, a login the host doesn't have), the agent follows the **live console** with `console_read` /
   `console_send` (text and keys like Enter, Ctrl C or Break): you and the agent see the same screen.
-  The read-only rules ship with a base list for network gear (`show`, `display`, `get`...).
+  Inspect mode ships with a base list for network gear (`show`, `display`, `get`...).
 - **Files:** this PC and the server side by side; files are transferred by dragging (also from
   Explorer), with progress and cancellation. Each host picks its protocol: SFTP (default), SCP
   (servers and devices without SFTP), FTP or FTPS.
@@ -49,18 +49,26 @@ credential. It sits in the tray and is lightweight with the window closed.
 - **For Claude Code (MCP):** `list_hosts` and `run(host, command)`, and on serial hosts
   `console_read` / `console_send`. The agent sees names and descriptions, never IPs, port names or
   secrets. Output comes back with secrets covered by `***`. Typing into a live console follows the
-  host's mode: read-only only reads, approval asks for everything except a lone Enter, and forbidden
+  host's mode: inspect only reads, approval asks for everything except a lone Enter, and forbidden
   commands are refused in every mode.
   Optional per host or group (off by default): `download` and `upload` over SFTP, with the same
   rules; downloads come back as masked text and nothing containing a vault secret is uploaded.
 - **sudo without exposing the password:** Ethereon writes it to the process's standard input.
-- **Rules:** per host or group, in one of five modes: read-only, with approval, Guarded (everything
-  except what's forbidden), Free (total freedom) or no agent. The forbidden list is applied to each
+- **Rules:** per host or group, in one of five modes: Inspect, with approval, Guarded (everything
+  except what's forbidden), Free (total freedom) or no agent. **Inspect** lets through what only
+  looks, judged by what each command does and not just its name: reading files and logs, `oc` /
+  `kubectl` `get`, `describe`, `logs`, `top`, `adm top`, `rollout status`; `exec` into a pod or
+  container with commands that only look (also inside `sh -c`); `curl` GET (data only with `-G`,
+  files only to /dev/null); `redis-cli info`, `dbsize`, `slowlog len`; `php -i`; Nagios `check_*`;
+  a port test like `echo > /dev/tcp/host/port`; and all of that in pipes, `for` loops and
+  assignments. Never secrets (`oc get secret`) or tokens (`oc whoami -t`). The forbidden list is applied to each
   part of the command (pipes, `;`, `$( )`, backticks, `sh -c`, `sudo`...). Choosing Free, or dragging a
   host into a group where the agent doesn't ask, requires confirmation.
 - **Drag-and-drop groups:** hosts move from one group to another by dragging the card.
-- **Approvals:** approve, reject, edit the command or allow a pattern for the rest of the
-  session. Desktop notification.
+- **Approvals:** approve, reject or edit the command. On a request that only looks, **Allow
+  inspect for N min** lets what Inspect mode would allow on that host, and downloads, run without
+  asking for that long (it remembers the last minutes); commands that change something, sudo,
+  uploads and console typing still ask. Desktop notification.
 - **Fingerprints:** the first connection asks to confirm the host's fingerprint; if it changes, it blocks and warns.
 - **Audit:** every request with device, host, command, result and output hash, in a
   signed chain that detects if someone edits it. Search and CSV export.
@@ -74,7 +82,8 @@ credential. It sits in the tray and is lightweight with the window closed.
 - **Terminal:** copy and paste like in Windows Terminal (Ctrl C with a selection, Ctrl V, right-click,
   copy on select), all configurable in Settings, as is the font size. Pasting an image into Claude
   Code attaches it, like in Warp (in local shells and over SSH). Gray suggestions while typing in a
-  local shell, from history and folders, like Warp (Tab accepts; can be turned off).
+  local shell, from history and folders, like Warp (Tab accepts; can be turned off). Optionally,
+  opening the window opens a PowerShell tab right away (Settings → Startup and updates).
 - **Like Termius:** top bar with tabs (Vault + one per terminal), "New tab" with a host
   search, and the window comes back with the same size and position.
 - **Shortcuts:** Ctrl T new tab, Ctrl W close (Ctrl Shift W inside a terminal), Ctrl Tab /
@@ -142,6 +151,11 @@ Release along with `latest.json`. Installed apps check that file a minute after 
 minutes (changeable in Settings → Startup and updates), download the new version in the background and install it on their own when the window is closed, the vault
 locked and no agent commands are running (updating restarts the app and the vault ends up
 locked). If that doesn't happen, **Update** appears in the top bar.
+
+The installer includes Etherm, the native terminal (`etherm.exe` next to `ethereon.exe`). Etherm also
+has its own releases, `etherm-vX.Y.Z` tags with an installer and a portable zip, that never become
+the latest release (installed apps read `latest.json` from it): see
+[apps/etherm/README.md](apps/etherm/README.md#install).
 
 Signing uses the key at `~/.tauri/ethereon.key` (outside the repo), loaded into the repo's
 `TAURI_SIGNING_PRIVATE_KEY` secret. **It must be kept somewhere safe:** if it's lost, installed

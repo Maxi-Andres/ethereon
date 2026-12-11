@@ -54,6 +54,10 @@ pub struct Settings {
     /// (0 = la pide cada vez). En el vault: si el agente pudiera alargarlo, le serviria a quien
     /// use la PC mientras tanto.
     pub reveal_grace_minutes: u64,
+    /// Los ultimos minutos que se eligieron en "Allow inspect for" de una aprobacion (dejar
+    /// pasar lo que solo mira en un host por un rato). Se recuerda para la proxima.
+    #[serde(alias = "read_window_minutes")]
+    pub inspect_window_minutes: u32,
 }
 
 impl Default for Settings {
@@ -66,6 +70,7 @@ impl Default for Settings {
             keep_alive_minutes: 5,
             sound_volume: 70,
             reveal_grace_minutes: 5,
+            inspect_window_minutes: 15,
         }
     }
 }
@@ -345,8 +350,11 @@ pub struct Group {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
-    /// Solo lo que esta en `allow`.
-    ReadOnly,
+    /// Solo lo que mira sin cambiar nada, segun lo que hace cada programa (`intent.rs` y la
+    /// lista base de `policy`), o solo la lista `allow` si el host o grupo tiene una. Antes de
+    /// la 3.0 era "read_only" (una lista de programas): se lee como Inspect.
+    #[serde(rename = "inspect", alias = "read_only")]
+    Inspect,
     /// Cada comando espera aprobacion en la interfaz.
     #[default]
     Approval,
@@ -366,7 +374,8 @@ pub enum Mode {
 pub struct Policy {
     #[serde(default)]
     pub mode: Mode,
-    /// Comandos permitidos en modo solo lectura (vacio = la lista por defecto).
+    /// Comandos permitidos en modo Inspect. Vacio = lo que decide `intent.rs` con la lista
+    /// base; con algo, solo esto.
     #[serde(default)]
     pub allow: Vec<String>,
     /// Prohibidos ademas de la lista global.

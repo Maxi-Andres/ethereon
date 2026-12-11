@@ -2,8 +2,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { homeDir } from "@tauri-apps/api/path";
-import { api, errText, fileProtoOf, type Alert, type Approval, type Snapshot, type Status, type UpdateInfo } from "./api";
 import { park } from "./live";
+import { api, errText, fileProtoOf, type Alert, type Approval, type InspectWindow, type Snapshot, type Status, type UpdateInfo } from "./api";
 
 export type View = "hosts" | "keychain" | "network" | "rules" | "approvals" | "agents" | "audit" | "settings" | "terminal";
 
@@ -82,6 +82,8 @@ export const app = $state({
   status: null as Status | null,
   snap: null as Snapshot | null,
   approvals: [] as Approval[],
+  /** Hosts con una ventana de inspeccion abierta (ver broker.rs). */
+  inspectWindows: [] as InspectWindow[],
   alerts: [] as Alert[],
   view: "hosts" as View,
   terms: [] as TermTab[],
@@ -156,6 +158,19 @@ async function flushOpenHere() {
 
 /** Abre una shell local. La pestaña se llama como la carpeta, nada mas: el icono ya dice que
  *  es una terminal. Sin carpeta arranca en la del usuario (igual que el backend). */
+/** Etherm (la terminal nativa) se busca una vez por sesion de la interfaz. */
+let etherm: Promise<boolean> | null = null;
+export function hasEtherm(): Promise<boolean> {
+  return (etherm ??= api.ethermInfo().then((i) => !!i, () => false));
+}
+
+/** Una ventana de Etherm con esa shell local (sin shell: la de siempre, al instante si el
+ *  repuesto esta esperando). */
+export async function openEtherm(shell?: string, cwd?: string) {
+  if (!(await hasEtherm())) return toast("Etherm is not installed", true);
+  await attempt(() => api.ethermOpen(shell ?? null, cwd ?? null));
+}
+
 export async function openLocal(shell: string, cwd?: string) {
   const dir = cwd ?? (await homeDir().catch(() => undefined));
   const folder = dir ? dir.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || dir : "This PC";
@@ -166,13 +181,15 @@ export async function refresh() {
   app.status = await api.status();
   flushOpenHere();
   if (app.status.unlocked) {
-    const [snap, approvals, alerts] = await Promise.all([api.snapshot(), api.approvals(), api.alerts()]);
+    const [snap, approvals, alerts, inspectWindows] = await Promise.all([api.snapshot(), api.approvals(), api.alerts(), api.inspectWindows()]);
     app.snap = snap;
     app.approvals = approvals;
     app.alerts = alerts;
+    app.inspectWindows = inspectWindows;
   } else {
     app.snap = null;
     app.approvals = [];
+    app.inspectWindows = [];
   }
 }
 
@@ -184,6 +201,9 @@ export function start() {
   listen("data", () => refresh());
   listen<Approval[]>("approvals", (e) => {
     app.approvals = e.payload;
+  });
+  listen<InspectWindow[]>("inspect_windows", (e) => {
+    app.inspectWindows = e.payload;
   });
   listen<Alert[]>("alerts", (e) => {
     app.alerts = e.payload;

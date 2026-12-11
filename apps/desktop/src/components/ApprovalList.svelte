@@ -3,8 +3,13 @@
   // la pestaña o panel de aprobaciones (que se puede sacar a otra ventana o poner al lado de
   // una terminal). `compact`: para un panel angosto, con menos aire. Un pedido de archivo
   // (`a.file`) muestra que archivo, en que direccion y de que tamano, y solo se aprueba o
-  // se rechaza: no hay comando que editar ni patron de sesion.
-  import { FileDown, FileUp, Inbox, TriangleAlert } from "@lucide/svelte";
+  // se rechaza: no hay comando que editar.
+  //
+  // Un pedido que solo mira (`a.inspect`) se puede aprobar con "Allow inspect for N min": lo
+  // que solo mira en ese host corre sin preguntar esos minutos (ver broker.rs e intent.rs).
+  // Los minutos se recuerdan en el vault; arriba de la lista se ven las ventanas abiertas,
+  // con Stop.
+  import { Eye, FileDown, FileUp, Inbox, TriangleAlert } from "@lucide/svelte";
   import { human } from "./FilePanel.svelte";
   import Odometer from "./Odometer.svelte";
   import { api, type Approval } from "../lib/api";
@@ -15,17 +20,20 @@
 
   let { compact = false }: { compact?: boolean } = $props();
 
-  // Texto editado y patron por pedido (se pierden si el pedido se va).
+  // Texto editado y nota por pedido (se pierden si el pedido se va).
   const edits = $state<Record<number, string>>({});
-  const patterns = $state<Record<number, string>>({});
   const notes = $state<Record<number, string>>({});
 
   const cmd = (a: Approval) => edits[a.id] ?? a.command;
+
+  // Los minutos de "Allow inspect for": los ultimos que se usaron, hasta que se escriba otro.
+  let typedMins = $state<number | null>(null);
+  const mins = $derived(typedMins ?? app.snap?.settings.inspect_window_minutes ?? 15);
   // La edad se recalcula cada segundo pero avanza de a 5 s (cada pedido en su propio
   // compas), y el numero gira al cambiar (Odometer).
   let now = $state(Date.now());
   $effect(() => {
-    if (!app.approvals.length) return;
+    if (!app.approvals.length && !app.inspectWindows.length) return;
     now = Date.now();
     const t = setInterval(() => (now = Date.now()), 1000);
     return () => clearInterval(t);
@@ -39,10 +47,22 @@
     const c = cmd(a).trim();
     attempt(() => api.resolve(a.id, c === a.command ? { action: "approve" } : { action: "approve_edited", command: c }));
   }
-  function approvePattern(a: Approval) {
-    const p = (patterns[a.id] ?? a.command).trim();
-    attempt(() => api.resolve(a.id, { action: "approve_pattern", pattern: p }), `Allowed "${p}" for this session`);
+  async function allowInspect(a: Approval) {
+    const m = Math.min(1440, Math.max(1, Math.round(mins || 0)));
+    const ok = await attempt(() => api.resolve(a.id, { action: "approve_inspect", minutes: m }), `Inspect commands on ${a.host} run without asking for ${m} min`);
+    if (ok) typedMins = null;
   }
+  function minsKey(e: KeyboardEvent, a: Approval) {
+    if (e.key !== "Enter" || e.isComposing || e.repeat) return;
+    e.preventDefault();
+    allowInspect(a);
+  }
+  /** Las ventanas que siguen abiertas, con los minutos que les quedan (redondeado arriba). */
+  const windows = $derived(
+    app.inspectWindows
+      .map((w) => ({ host: w.host, left: Math.ceil((Date.parse(w.until) - now) / 60000) }))
+      .filter((w) => w.left > 0),
+  );
   function reject(a: Approval) {
     attempt(() => api.resolve(a.id, { action: "reject", note: notes[a.id] }));
   }
@@ -54,6 +74,25 @@
   }
 </script>
 
+{#snippet inspectFor(a: Approval)}
+  <span class="reads" title="Approves this and lets commands that only look (and downloads) on {a.host} run without asking for these minutes. Commands that change something, sudo and uploads still ask.">
+    <button class="btn" onclick={() => allowInspect(a)}>Allow inspect for</button>
+    <input type="number" class="mins" min="1" max="1440" aria-label="Minutes" value={mins} oninput={(e) => (typedMins = e.currentTarget.valueAsNumber)} onkeydown={(e) => minsKey(e, a)} />
+    <span class="faint">min</span>
+  </span>
+{/snippet}
+
+{#if windows.length}
+  <div class="windows" class:compact>
+    {#each windows as w (w.host)}
+      <div class="window" transition:slide={{ duration: flipMs() }}>
+        <Eye size={15} />
+        <span class="grow">Inspect commands on <b>{w.host}</b> run without asking · <Odometer text={`${w.left} min left`} /></span>
+        <button class="btn" onclick={() => attempt(() => api.inspectWindowClose(w.host))}>Stop</button>
+      </div>
+    {/each}
+  </div>
+{/if}
 {#if !app.approvals.length}
   <div class="empty" class:compact>
     <Inbox size={compact ? 24 : 30} />
@@ -88,6 +127,7 @@
           </div>
           <div class="row actions">
             <button class="btn primary" onclick={() => approve(a)}>Approve</button>
+            {#if a.inspect}{@render inspectFor(a)}{/if}
             <span class="grow"></span>
             <input class="note" placeholder="Note for the agent" title="Enter rejects with this note" value={notes[a.id] ?? ""} oninput={(e) => (notes[a.id] = e.currentTarget.value)} onkeydown={(e) => noteKey(e, a)} />
             <button class="btn danger" onclick={() => reject(a)}>Reject</button>
@@ -103,13 +143,7 @@
           <button class="btn primary" onclick={() => approve(a)}>
             {cmd(a).trim() === a.command ? "Approve" : "Approve edited"}
           </button>
-          <input
-            class="mono pattern"
-            value={patterns[a.id] ?? a.command}
-            oninput={(e) => (patterns[a.id] = e.currentTarget.value)}
-            title="Commands matching this pattern (* = anything) run without asking for the rest of this agent session"
-          />
-          <button class="btn" onclick={() => approvePattern(a)}>Allow pattern this session</button>
+          {#if a.inspect}{@render inspectFor(a)}{/if}
           <span class="grow"></span>
           <input class="note" placeholder="Note for the agent" title="Enter rejects with this note" value={notes[a.id] ?? ""} oninput={(e) => (notes[a.id] = e.currentTarget.value)} onkeydown={(e) => noteKey(e, a)} />
           <button class="btn danger" onclick={() => reject(a)}>Reject</button>
@@ -183,14 +217,44 @@
   .actions {
     flex-wrap: wrap;
   }
-  .pattern {
-    width: 220px;
+  .reads {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .mins {
+    width: 64px;
+  }
+  .windows {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .windows.compact {
+    margin-bottom: 8px;
+  }
+  .window {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 8px 8px 12px;
+    border-radius: var(--radius-sm);
+    background: var(--panel-2);
+    border: var(--border) solid var(--line);
+    color: var(--text-2);
+  }
+  .window :global(svg) {
+    flex: none;
+    color: var(--accent);
+  }
+  .window b {
+    color: var(--text);
   }
   .note {
     width: 180px;
   }
   /* Angosto: los campos ocupan lo que haya en vez de un ancho fijo. */
-  .compact .pattern,
   .compact .note {
     flex: 1 1 140px;
     width: auto;

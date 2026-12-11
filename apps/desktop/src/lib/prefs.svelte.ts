@@ -4,6 +4,7 @@
 export type Action =
   | "newTab"
   | "newLocal"
+  | "openEtherm"
   | "refresh"
   | "save"
   | "newItem"
@@ -28,6 +29,7 @@ export type Action =
 export const ACTIONS: { id: Action; label: string; def: string }[] = [
   { id: "newTab", label: "New tab (pick a host or local shell)", def: "Ctrl+T" },
   { id: "newLocal", label: "New local terminal (first shell in the list)", def: "Ctrl+Shift+T" },
+  { id: "openEtherm", label: "Open Etherm, the native terminal (in the folder of the local tab you're on)", def: "Ctrl+Shift+E" },
   { id: "refresh", label: "Refresh: folders in SFTP, reconnect a tab that lost its connection", def: "Ctrl+R" },
   { id: "closeTab", label: "Close tab", def: "Ctrl+W" },
   { id: "closeTabAnywhere", label: "Close tab, also from inside a terminal", def: "Ctrl+Shift+W" },
@@ -99,6 +101,10 @@ const defaults = () => ({
     groupListW: 250,
     /** La lista de un grupo colapsada a una tira de iconos (boton de arriba a la izquierda). */
     groupListCollapsed: false,
+    /** Al abrirse la ventana principal sin pestañas (con el vault abierto), abre una con la
+     *  primera shell local (PowerShell 7 si esta). La ventana se crea al abrirla desde la
+     *  bandeja y se destruye al cerrarla, asi que pasa cada vez que se abre. */
+    shellOnStart: false,
   },
   files: {
     /** Donde arranca el panel de esta PC en SFTP: el Escritorio, la carpeta del usuario u otra. */

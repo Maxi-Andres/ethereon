@@ -7,7 +7,7 @@
 // que ya estaba en la pestaña conserva su clave, asi no se vuelve a montar.
 import { api } from "./api";
 import { park } from "./live";
-import { app, closeTerminal, dissolveGroup, freeTitle, leaving, lockedWarn, newKey, openApprovals, toast, type TermTab } from "./state.svelte";
+import { app, closeTerminal, dissolveGroup, freeTitle, leaving, lockedWarn, newKey, okToClose, openApprovals, toast, type TermTab } from "./state.svelte";
 
 export type Side = "left" | "right" | "top" | "bottom";
 export type Split = { dir: "row" | "col"; ratio: number; a: Tile; b: Tile };
@@ -278,10 +278,11 @@ function untile(t: TermTab, m: TermTab) {
 }
 
 /** Cierra un panel (y su sesion). Si era el ultimo, la pestaña. */
-export function closeLeaf(t: TermTab, key: number) {
+export async function closeLeaf(t: TermTab, key: number) {
   // El ultimo panel de una pestaña bloqueada no se cierra (se iria la pestaña).
   if ((t.members?.length ?? 1) <= 1 && lockedWarn(t)) return;
-  forget(t, key);
+  if (!(await okToClose(t.members?.find((m) => m.key === key)))) return;
+  if (t.members?.some((m) => m.key === key)) forget(t, key);
 }
 
 /** Lleva un panel de un mosaico a otra pestaña, sin cortar la sesion: al costado `side` de

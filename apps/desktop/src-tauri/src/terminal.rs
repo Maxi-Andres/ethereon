@@ -596,6 +596,63 @@ pub async fn term_resize(s: State<'_, AppState>, id: u32, cols: u32, rows: u32) 
     }
 }
 
+/// Lo que corre dentro de las shells locales `ids` (no la shell misma), por ejemplo `claude`
+/// o `node`: la interfaz pregunta antes de cerrar una pestaña con algo andando, porque cerrarla
+/// lo mata. Las sesiones SSH y serie no cuentan: no se sabe que corre del otro lado.
+#[tauri::command]
+pub fn term_busy(s: State<'_, AppState>, ids: Vec<u32>) -> Vec<String> {
+    let shells: Vec<u32> = {
+        let map = s.terms.map.lock().unwrap();
+        ids.iter()
+            .filter_map(|id| match &map.get(id)?.session {
+                Session::Local(l) => l.lock().unwrap().child.process_id(),
+                _ => None,
+            })
+            .collect()
+    };
+    running_in(&shells)
+}
+
+/// Los procesos hijos directos de esas shells, por nombre y sin repetir. Se saltean los de la
+/// consola (conhost, OpenConsole), que no son de la persona.
+#[cfg(windows)]
+fn running_in(shells: &[u32]) -> Vec<String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    let mut out: Vec<String> = Vec::new();
+    if shells.is_empty() {
+        return out;
+    }
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
+        let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(snap, &mut e).is_ok();
+        while more {
+            if shells.contains(&e.th32ParentProcessID) {
+                let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
+                let exe = String::from_utf16_lossy(&e.szExeFile[..len]);
+                let lower = exe.to_ascii_lowercase();
+                if lower != "conhost.exe" && lower != "openconsole.exe" {
+                    let name = if lower.ends_with(".exe") { exe[..exe.len() - 4].to_string() } else { exe };
+                    if !out.contains(&name) {
+                        out.push(name);
+                    }
+                }
+            }
+            more = Process32NextW(snap, &mut e).is_ok();
+        }
+        let _ = CloseHandle(snap);
+    }
+    out
+}
+
+#[cfg(not(windows))]
+fn running_in(_: &[u32]) -> Vec<String> {
+    Vec::new()
+}
+
 #[tauri::command]
 pub async fn term_close(s: State<'_, AppState>, id: u32) -> Result<(), Error> {
     if let Some(e) = s.terms.map.lock().unwrap().remove(&id) {

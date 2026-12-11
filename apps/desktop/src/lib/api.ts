@@ -437,6 +437,8 @@ export const api = {
   shellHistory: (shell: string) => invoke<string[]>("shell_history", { shell }),
   termResize: (id: number, cols: number, rows: number) => invoke<void>("term_resize", { id, cols, rows }),
   termClose: (id: number) => invoke<void>("term_close", { id }),
+  /** Los programas que corren dentro de esas shells locales (claude, node...); vacio si nada. */
+  termBusy: (ids: number[]) => invoke<string[]>("term_busy", { ids }),
   /** Sube la imagen del portapapeles al host y devuelve su ruta (null si no hay imagen). */
   termPasteImage: (host: string) => invoke<string | null>("term_paste_image", { host }),
   /** Sube archivos de esta PC al host y devuelve sus rutas alli. */

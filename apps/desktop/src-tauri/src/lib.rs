@@ -394,6 +394,7 @@ pub fn run() {
             terminal::term_break,
             terminal::term_resize,
             terminal::term_close,
+            terminal::term_busy,
             terminal::term_detach,
             terminal::term_attach,
             terminal::term_paste_image,

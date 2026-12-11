@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { homeDir } from "@tauri-apps/api/path";
 import { park } from "./live";
+import { ask } from "./confirm.svelte";
 import { api, errText, fileProtoOf, type Alert, type Approval, type InspectWindow, type Snapshot, type Status, type UpdateInfo } from "./api";
 
 export type View = "hosts" | "keychain" | "network" | "rules" | "approvals" | "agents" | "audit" | "settings" | "terminal";
@@ -337,11 +338,14 @@ export function openGroup(group: string, hosts: string[]) {
 }
 
 /** Cierra una terminal de un grupo; si era la ultima, se cierra la pestaña. */
-export function closeMember(ws: TermTab, key: number) {
+export async function closeMember(ws: TermTab, key: number) {
   const list = ws.members ?? [];
+  if (!list.some((m) => m.key === key)) return;
+  if (list.length === 1 && lockedWarn(ws)) return;
+  if (!(await okToClose(list.find((m) => m.key === key)))) return;
+  // Mientras preguntaba la lista pudo cambiar.
   const i = list.findIndex((m) => m.key === key);
   if (i < 0) return;
-  if (list.length === 1 && lockedWarn(ws)) return;
   list.splice(i, 1);
   if (!list.length) return closeTerminal(ws.key);
   if (ws.activeMember === key) ws.activeMember = list[Math.max(0, i - 1)].key;
@@ -380,8 +384,33 @@ export function lockedWarn(t: TermTab | undefined): boolean {
 }
 
 /** La persona cierra una pestaña: si esta bloqueada, no. */
-export function closeTab(key: number) {
-  if (!lockedWarn(app.terms.find((t) => t.key === key))) closeTerminal(key);
+export async function closeTab(key: number) {
+  const t = app.terms.find((x) => x.key === key);
+  if (lockedWarn(t) || !(await okToClose(t))) return;
+  closeTerminal(key);
+}
+
+/** Las sesiones de shells locales de una pestaña (de todas sus terminales, si es un grupo o
+ *  un mosaico). */
+function localSids(t: TermTab): number[] {
+  return t.members ? t.members.flatMap(localSids) : t.local && t.sid ? [t.sid] : [];
+}
+
+/** Antes de cerrar: si en esas shells locales corre algo (claude, npm run dev...), pregunta,
+ *  porque cerrarlas lo mata y se pierde lo que estaba haciendo. Sin nada corriendo, cierra sin
+ *  preguntar. SSH no cuenta: no se sabe que corre del otro lado. */
+export async function okToClose(t: TermTab | undefined): Promise<boolean> {
+  const ids = t ? localSids(t) : [];
+  if (!ids.length) return true;
+  const busy = await api.termBusy(ids).catch(() => [] as string[]);
+  if (!busy.length) return true;
+  const names = busy.length === 1 ? busy[0] : `${busy.slice(0, -1).join(", ")} and ${busy[busy.length - 1]}`;
+  return ask({
+    title: `${names} ${busy.length === 1 ? "is" : "are"} still running`,
+    body: `Closing ${t!.members ? "this group" : "this terminal"} stops ${busy.length === 1 ? "it" : "them"}, and whatever ${busy.length === 1 ? "it was" : "they were"} doing is lost.`,
+    confirm: "Close anyway",
+    danger: true,
+  });
 }
 
 /** Saca la pestaña de la lista (cerrandola o porque se va a otra ventana). */

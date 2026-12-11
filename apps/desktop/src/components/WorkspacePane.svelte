@@ -2,8 +2,9 @@
   // Pestaña de grupo, como Termius: a la izquierda la lista de terminales con su estado y a
   // la derecha la elegida. Todas quedan montadas, asi no se pierde ninguna sesion al cambiar.
   // Arriba de la lista, el nombre del grupo (clic en el lapiz o doble clic para cambiarlo). El
-  // borde entre la lista y la terminal se arrastra para cambiar el ancho de la lista.
-  import { LoaderCircle, Pencil, SquareArrowOutUpRight, SquareTerminal, X } from "@lucide/svelte";
+  // borde entre la lista y la terminal se arrastra para cambiar el ancho de la lista. El boton
+  // de arriba a la izquierda la colapsa, como en Warp: queda una tira con el icono de cada una.
+  import { LoaderCircle, PanelLeftClose, PanelLeftOpen, Pencil, SquareArrowOutUpRight, SquareTerminal, X } from "@lucide/svelte";
   import TermPane from "./TermPane.svelte";
   import ConnState from "./ConnState.svelte";
   import { closeMember, type TermTab } from "../lib/state.svelte";
@@ -129,6 +130,10 @@
   const MAX_W = 520;
   let listW = $state(Math.min(MAX_W, Math.max(MIN_W, prefs.term.groupListW || 250)));
   let resizing = $state(false);
+  // Colapsada: la tira mide lo justo para los iconos. Vale para todos los grupos.
+  const RAIL_W = 46;
+  const collapsed = $derived(prefs.term.groupListCollapsed);
+  const toggleList = () => (prefs.term.groupListCollapsed = !prefs.term.groupListCollapsed);
   function gutterDown(e: PointerEvent) {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -154,10 +159,21 @@
 
 <svelte:window onpointermove={itemMove} onpointerup={itemUp} onpointercancel={itemUp} />
 
-<div class="ws" class:resizing style="grid-template-columns: {listW}px minmax(0, 1fr)">
+<div class="ws" class:resizing class:collapsed style="grid-template-columns: {collapsed ? RAIL_W : listW}px minmax(0, 1fr)">
   <div class="list card" role="listbox" tabindex="0" aria-label={tab.title} onkeydown={onKey} bind:this={listEl}>
     <header>
-      {#if editing}
+      <button
+        class="fold"
+        title={collapsed ? "Show the list" : "Collapse the list"}
+        aria-label={collapsed ? "Show the list" : "Collapse the list"}
+        aria-expanded={!collapsed}
+        onclick={toggleList}
+      >
+        {#if collapsed}<PanelLeftOpen size={14} />{:else}<PanelLeftClose size={14} />{/if}
+      </button>
+      {#if collapsed}
+        <!-- Colapsada solo queda el boton. -->
+      {:else if editing}
         <input class="rename" bind:value={draft} onkeydown={renameKey} onblur={commit} use:focusSelect aria-label="Group name" />
       {:else}
         <span class="title ellipsis" role="heading" aria-level="2" title="Double click to rename" ondblclick={rename}>{tab.title}</span>
@@ -174,6 +190,7 @@
         style:transform={dragKey === m.key && dy ? `translateY(${dy}px)` : undefined}
         animate:flip={{ duration: dragKey === m.key ? 0 : flipMs() }}
         role="option"
+        title={collapsed ? `${m.title} · ${status(m)}` : undefined}
         aria-selected={m.key === tab.activeMember}
         tabindex="-1"
         onpointerdown={(e) => itemDown(e, m.key)}
@@ -195,18 +212,22 @@
             {status(m)}{#if m.connecting}<LoaderCircle size={11} class="spin" />{/if}
           </span>
         </span>
-        {#if members.length > 1}
+        {#if members.length > 1 && !collapsed}
           <button class="x" title="Open in its own tab" aria-label="Open {m.title} in its own tab" onclick={(e) => (e.stopPropagation(), popMember(tab, m.key))}>
             <SquareArrowOutUpRight size={13} />
           </button>
         {/if}
-        <button class="x" title="Close" aria-label="Close {m.title}" onclick={(e) => (e.stopPropagation(), closeMember(tab, m.key))}>
-          <X size={13} />
-        </button>
+        {#if !collapsed}
+          <button class="x" title="Close" aria-label="Close {m.title}" onclick={(e) => (e.stopPropagation(), closeMember(tab, m.key))}>
+            <X size={13} />
+          </button>
+        {/if}
       </div>
     {/each}
   </div>
-  <div class="gutter" role="separator" aria-orientation="vertical" aria-label="Resize the list" style="left: {12 + listW}px" onpointerdown={gutterDown}></div>
+  {#if !collapsed}
+    <div class="gutter" role="separator" aria-orientation="vertical" aria-label="Resize the list" style="left: {6 + listW - 2}px" onpointerdown={gutterDown}></div>
+  {/if}
   <div class="panes">
     {#each members as m (m.key)}
       <div class="member" class:shown={m.key === tab.activeMember} style={tabStyle(m)}>
@@ -225,10 +246,17 @@
     height: 100%;
     display: grid;
     gap: 0;
-    padding: 12px 0 0 12px;
+    padding: 6px 0 0 6px;
     min-height: 0;
+    transition: grid-template-columns 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ws {
+      transition: none;
+    }
   }
   .ws.resizing {
+    transition: none;
     cursor: col-resize;
     user-select: none;
   }
@@ -239,7 +267,7 @@
     flex-direction: column;
     gap: 2px;
     padding: 10px 8px;
-    margin-bottom: 12px;
+    margin-bottom: 6px;
     overflow: auto;
     outline: none;
   }
@@ -248,8 +276,38 @@
     align-items: center;
     gap: 5px;
     min-height: 26px;
-    padding: 0 4px 8px 8px;
+    padding: 0 4px 8px 0;
     font-size: 12.5px;
+  }
+  .fold {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    flex: none;
+    border-radius: 5px;
+    color: var(--text-3);
+  }
+  .fold:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+  /* Colapsada: el boton y los iconos, centrados; sin nombres ni botones. */
+  .ws.collapsed .list {
+    padding: 10px 4px;
+    overflow-x: hidden;
+  }
+  .collapsed header {
+    justify-content: center;
+    padding: 0 0 8px;
+  }
+  .ws.collapsed .item {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    padding: 8px 0;
+  }
+  .collapsed .txt {
+    display: none;
   }
   .title {
     font-weight: 650;
@@ -372,20 +430,21 @@
     background: var(--hover);
     color: var(--text);
   }
-  /* El borde entre la lista y la terminal: el hueco de 12 px que deja la terminal a su
-     izquierda. Una rayita aparece al pasar el mouse, como en el mosaico. */
+  /* El borde entre la lista y la terminal: el hueco de 6 px que deja la terminal a su
+     izquierda (y 2 px de cada lado, para que sea facil de agarrar). Una rayita aparece al
+     pasar el mouse, como en el mosaico. */
   .gutter {
     position: absolute;
-    top: 12px;
-    bottom: 12px;
-    width: 12px;
+    top: 6px;
+    bottom: 6px;
+    width: 10px;
     z-index: 2;
     cursor: col-resize;
   }
   .gutter::after {
     content: "";
     position: absolute;
-    left: 5px;
+    left: 4px;
     width: 2px;
     top: calc(50% - 22px);
     height: 44px;
@@ -417,17 +476,17 @@
   .member.shown {
     visibility: inherit;
   }
-  /* El estado de la conexion va sobre la tarjeta de la terminal (que tiene 12 px de margen). */
+  /* El estado de la conexion va sobre la tarjeta de la terminal (que tiene 6 px de margen). */
   .state {
     position: absolute;
-    inset: 0 12px 12px 0;
+    inset: 0 6px 6px 0;
     pointer-events: none;
   }
   .state :global(.conn) {
     pointer-events: auto;
     border-radius: var(--radius);
   }
-  /* La terminal de adentro ya trae su margen de 12 px; a la izquierda lo da la lista. */
+  /* La terminal de adentro ya trae su margen de 6 px; a la izquierda lo da la lista. */
   .member :global(.pane) {
     padding-top: 0;
   }

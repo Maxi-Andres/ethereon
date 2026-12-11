@@ -97,6 +97,8 @@ const defaults = () => ({
     suggest: true,
     /** Ancho de la lista de terminales de un grupo (px); se cambia arrastrando su borde. */
     groupListW: 250,
+    /** La lista de un grupo colapsada a una tira de iconos (boton de arriba a la izquierda). */
+    groupListCollapsed: false,
   },
   files: {
     /** Donde arranca el panel de esta PC en SFTP: el Escritorio, la carpeta del usuario u otra. */

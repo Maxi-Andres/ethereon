@@ -6,6 +6,7 @@
     Lock,
     Network as NetworkIcon,
     Power,
+    PowerOff,
     ScrollText,
     Server,
     Settings as SettingsIcon,
@@ -131,11 +132,12 @@
         class="agent card"
         class:off={!agentOn}
         onclick={() => attempt(() => api.agentSet(!agentOn))}
-        title="Turns off all agent access at once"
+        title={agentOn ? "Agent access is on · click to turn off all agent access at once" : "Agent access is off · click to turn it back on"}
+        aria-pressed={agentOn}
       >
-        <Power size={15} />
+        <!-- Sin "On"/"Off": lo dicen el color (verde o rojo) y el icono (tachado si esta apagado). -->
+        {#if agentOn}<Power size={15} />{:else}<PowerOff size={15} />{/if}
         <span class="grow label">Agent access</span>
-        <span class="state label">{agentOn ? "On" : "Off"}</span>
       </button>
       <button class="nav" onclick={() => api.lock()} title="Lock vault (Ctrl Shift L)">
         <Lock size={16} /><span class="label">Lock vault</span>
@@ -245,7 +247,8 @@
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template-columns: 216px 1fr;
+    /* Lo justo para "Agent access", el renglon mas largo (antes 216: sobraba). */
+    grid-template-columns: 180px 1fr;
   }
   .shell.collapsed {
     grid-template-columns: 58px 1fr;
@@ -281,7 +284,7 @@
     top: 0;
     bottom: 0;
     left: 0;
-    width: 216px;
+    width: 180px;
     padding: 12px 10px;
     border-right: var(--border) solid var(--line-strong);
     background: var(--float, var(--sidebar));
@@ -362,8 +365,9 @@
     color: var(--ok);
     font-weight: 600;
   }
-  .agent .state {
-    font-size: 12px;
+  /* Siempre en un renglon: con las letras anchas de algunos temas "Agent access" se partia. */
+  .sidebar .label {
+    white-space: nowrap;
   }
   .agent.off {
     color: var(--danger);

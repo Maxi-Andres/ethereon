@@ -696,9 +696,10 @@
 </div>
 
 <style>
+  /* 6 px contra el borde de la ventana (antes 12: sobraba). */
   .pane {
     height: 100%;
-    padding: 12px;
+    padding: 6px;
   }
   .term {
     height: 100%;

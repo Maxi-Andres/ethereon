@@ -443,6 +443,8 @@ export const api = {
   /** Lo que corre en todas las shells locales (de todas las ventanas), antes de salir o actualizar. */
   busyAll: () => invoke<string[]>("busy_all"),
   appQuit: () => invoke<void>("app_quit"),
+  /** La sesion de Claude Code que corre en cada terminal local: `s<sid>` y `e<eid>` → id. */
+  claudeSessions: (sids: number[], eids: number[]) => invoke<Record<string, string>>("claude_sessions", { sids, eids }),
   /** Sube la imagen del portapapeles al host y devuelve su ruta (null si no hay imagen). */
   termPasteImage: (host: string) => invoke<string | null>("term_paste_image", { host }),
   /** Sube archivos de esta PC al host y devuelve sus rutas alli. */

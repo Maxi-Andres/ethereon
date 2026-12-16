@@ -30,7 +30,11 @@
     }
     return tab;
   }
-  const seenCwd = cwdWatcher(me);
+  const seenCwd = cwdWatcher(me, (text) => {
+    if (!id) return false;
+    api.ethermPaneInput(id, text).catch(() => {});
+    return true;
+  });
 
   /** La pestaña de arriba que contiene a este panel. */
   const top = () => app.terms.find((t) => t.key === key || t.members?.some((m) => m.key === key));

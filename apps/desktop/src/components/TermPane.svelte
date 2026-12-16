@@ -344,12 +344,13 @@
     live.me().connecting = true;
     live.me().error = undefined;
     live.me().failedAt = undefined;
-    // Vuelve de una actualizacion: primero lo que se veia, apagado, y despues conecta.
+    // Vuelve a abrirse (despues de cerrar, salir, actualizar o un corte): primero lo que se
+    // veia, apagado, y despues conecta.
     const before = live.me().replay;
     if (before) {
       live.me().replay = undefined;
       term.write(`\x1b[2m${before.replace(/\n/g, "\r\n")}\x1b[0m\r\n`);
-      term.writeln(`\x1b[2m──── before the update ────\x1b[0m`);
+      term.writeln(`\x1b[2m──── before Ethereon closed ────\x1b[0m`);
     }
     if (live.me().local) return connectLocal();
     // Registro nuevo para "Show logs": el de la conexion anterior ya no sirve.
@@ -543,7 +544,16 @@
     // (WezTerm y otros). Con esto se ven los splash, chafa -f sixel, img2sixel, etc.
     t.loadAddon(new ImageAddon({ sixelSupport: true, iipSupport: true, storageLimit: 64 }));
     const live: Live = { term: t, fit: f, id: 0, replaying: false, handle, me, keys: () => true, selection: () => {}, parked: false };
-    watchCwd(t, () => live.me());
+    watchCwd(
+      t,
+      () => live.me(),
+      (text) => {
+        const sid = live.me().sid;
+        if (!sid) return false;
+        api.termWrite(sid, text).catch(() => {});
+        return true;
+      },
+    );
     t.parser.registerOscHandler(52, onOsc52);
     // Sugerencias en gris mientras se escribe (ver lib/suggest.ts). Despues de watchCwd: los
     // dos escuchan el aviso del prompt y el de la carpeta.

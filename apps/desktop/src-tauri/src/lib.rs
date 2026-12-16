@@ -401,6 +401,7 @@ pub fn run() {
             updater::session_keep,
             app_quit,
             terminal::busy_all,
+            terminal::claude_sessions,
             etherm::etherm_busy,
             updater::session_take,
             commands::host_trust,

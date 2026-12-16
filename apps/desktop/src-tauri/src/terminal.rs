@@ -650,15 +650,15 @@ pub fn busy_all(app: tauri::AppHandle) -> Vec<String> {
     busy_everywhere(&app)
 }
 
-/// Los procesos hijos directos de esas shells, por nombre y sin repetir. Se saltean los de la
-/// consola (conhost, OpenConsole), que no son de la persona.
+/// Los procesos hijos directos de esas shells: (shell, proceso, nombre sin ".exe"). Se saltean
+/// los de la consola (conhost, OpenConsole), que no son de la persona.
 #[cfg(windows)]
-pub(crate) fn running_in(shells: &[u32]) -> Vec<String> {
+fn children_of(shells: &[u32]) -> Vec<(u32, u32, String)> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
     };
-    let mut out: Vec<String> = Vec::new();
+    let mut out = Vec::new();
     if shells.is_empty() {
         return out;
     }
@@ -673,9 +673,7 @@ pub(crate) fn running_in(shells: &[u32]) -> Vec<String> {
                 let lower = exe.to_ascii_lowercase();
                 if lower != "conhost.exe" && lower != "openconsole.exe" {
                     let name = if lower.ends_with(".exe") { exe[..exe.len() - 4].to_string() } else { exe };
-                    if !out.contains(&name) {
-                        out.push(name);
-                    }
+                    out.push((e.th32ParentProcessID, e.th32ProcessID, name));
                 }
             }
             more = Process32NextW(snap, &mut e).is_ok();
@@ -686,8 +684,79 @@ pub(crate) fn running_in(shells: &[u32]) -> Vec<String> {
 }
 
 #[cfg(not(windows))]
-pub(crate) fn running_in(_: &[u32]) -> Vec<String> {
+fn children_of(_: &[u32]) -> Vec<(u32, u32, String)> {
     Vec::new()
+}
+
+/// Lo que corre en esas shells, por nombre y sin repetir.
+pub(crate) fn running_in(shells: &[u32]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (_, _, name) in children_of(shells) {
+        if !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// La sesion de Claude Code que corre en esa shell, si hay: Claude anota cada proceso suyo en
+/// `~/.claude/sessions/<pid>.json` con su `sessionId`. Solo letras, numeros y guiones (se escribe
+/// en una shell como `claude --resume <id>`).
+fn claude_session(children: &[(u32, u32, String)], shell: u32) -> Option<String> {
+    let dir = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".claude")))?
+        .join("sessions");
+    children.iter().filter(|(sh, ..)| *sh == shell).find_map(|(_, pid, _)| {
+        let raw = std::fs::read(dir.join(format!("{pid}.json"))).ok()?;
+        let v: serde_json::Value = serde_json::from_slice(&raw).ok()?;
+        let id = v.get("sessionId")?.as_str()?;
+        (!id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).then(|| id.to_string())
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn finds_the_claude_session_of_a_shell() {
+    let dir = std::env::temp_dir().join(format!("ethereon-claude-test-{}", std::process::id()));
+    let sessions = dir.join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    std::fs::write(sessions.join("200.json"), r#"{"pid":200,"sessionId":"4559c87b-5f5f-4f00-9a7a-3a6e879971bf"}"#).unwrap();
+    std::fs::write(sessions.join("300.json"), r#"{"pid":300,"sessionId":"x; rm -rf ~"}"#).unwrap();
+    std::env::set_var("CLAUDE_CONFIG_DIR", &dir);
+    let children = vec![(10, 100, "node".to_string()), (10, 200, "claude".to_string()), (20, 300, "claude".to_string())];
+    assert_eq!(claude_session(&children, 10).as_deref(), Some("4559c87b-5f5f-4f00-9a7a-3a6e879971bf"));
+    // Un id que no es un id no se escribe en ninguna shell.
+    assert_eq!(claude_session(&children, 20), None);
+    assert_eq!(claude_session(&children, 30), None);
+    std::env::remove_var("CLAUDE_CONFIG_DIR");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Las sesiones de Claude Code que corren en esas terminales (de Ethereon por sesion, `s<id>`,
+/// y de Etherm por panel, `e<id>`): se guardan con la sesion de la interfaz para que, al volver a
+/// abrir, la terminal ya tenga escrito `claude --resume <id>` (si Claude se corta, no lo imprime).
+#[tauri::command]
+pub fn claude_sessions(app: tauri::AppHandle, sids: Vec<u32>, eids: Vec<u64>) -> HashMap<String, String> {
+    use tauri::Manager;
+    let mut shells: Vec<(String, u32)> = {
+        let s = app.state::<AppState>();
+        let map = s.terms.map.lock().unwrap();
+        sids.iter()
+            .filter_map(|id| match &map.get(id)?.session {
+                Session::Local(l) => l.lock().unwrap().child.process_id().map(|p| (format!("s{id}"), p)),
+                _ => None,
+            })
+            .collect()
+    };
+    let embeds = app.state::<crate::etherm::Embeds>();
+    for id in eids {
+        if let Some(p) = embeds.shell_pids(Some(&[id])).first() {
+            shells.push((format!("e{id}"), *p));
+        }
+    }
+    let children = children_of(&shells.iter().map(|(_, p)| *p).collect::<Vec<_>>());
+    shells.into_iter().filter_map(|(k, p)| claude_session(&children, p).map(|id| (k, id))).collect()
 }
 
 #[tauri::command]

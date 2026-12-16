@@ -30,8 +30,10 @@ interface Moved {
   /** Resaltado propio, y en un grupo los colores para sus terminales (ver TermTab). */
   highlight?: boolean;
   scheme?: string | null;
-  /** Al volver de una actualizacion: lo que mostraba la terminal, y si era la pestaña activa. */
+  /** Al volver a abrirse: lo que mostraba la terminal, y si era la pestaña activa. */
   replay?: string;
+  /** La sesion de Claude Code que corria ahi (ver `resume` en TermTab). */
+  claude?: string;
   current?: boolean;
   attach?: number;
   size?: { cols: number; rows: number };
@@ -81,6 +83,7 @@ function unpack(m: Moved): TermTab {
     highlight: m.highlight,
     scheme: m.scheme,
     replay: m.replay,
+    resume: m.claude,
     title: m.title,
     named: m.named,
     tag: m.tag,
@@ -255,20 +258,39 @@ interface Part {
 }
 
 /** Como `pack`, pero para despues de reiniciar: sin sesion que tomar y con el texto. */
-const packSaved = (t: TermTab): Moved => ({
+/** `claude`: la sesion de Claude Code de cada terminal que la tiene, por clave de pestaña. */
+const packSaved = (t: TermTab, claude: Map<number, string>): Moved => ({
   ...pack(t),
   attach: undefined,
   size: undefined,
   // Despues de reiniciar no hay panel de Etherm que tomar: se abre uno nuevo en su carpeta.
   eid: undefined,
-  // Las ultimas 100 lineas: alcanzan para ver en que se estaba (y el `claude --resume`).
+  // Las ultimas 100 lineas: alcanzan para ver en que se estaba.
   replay: t.sftp || t.approvals || t.members || t.engine ? undefined : textOf(t.key, 100),
-  members: t.members?.map(packSaved),
+  // Si Claude no llego a salir (se corto con la app), todavia no se retomo: sigue la de antes.
+  claude: claude.get(t.key) ?? t.resume,
+  members: t.members?.map((m) => packSaved(m, claude)),
 });
+
+/** Que sesion de Claude Code corre en cada terminal local de esta ventana. */
+async function claudeIn(): Promise<Map<number, string>> {
+  const leaves = app.terms.flatMap((t) => t.members ?? [t]).filter((m) => m.local);
+  const sids = leaves.flatMap((m) => (!m.engine && m.sid ? [m.sid] : []));
+  const eids = leaves.flatMap((m) => (m.engine && m.eid ? [m.eid] : []));
+  const out = new Map<number, string>();
+  if (!sids.length && !eids.length) return out;
+  const got = await api.claudeSessions(sids, eids).catch(() => ({}) as Record<string, string>);
+  for (const m of leaves) {
+    const id = got[m.engine ? `e${m.eid}` : `s${m.sid}`];
+    if (id) out.set(m.key, id);
+  }
+  return out;
+}
 
 async function sessionPart(): Promise<Part> {
   const w = getCurrentWindow();
-  const tabs = app.terms.map((t) => ({ ...packSaved(t), current: t.key === app.activeTerm || undefined }));
+  const claude = await claudeIn();
+  const tabs = app.terms.map((t) => ({ ...packSaved(t, claude), current: t.key === app.activeTerm || undefined }));
   const [pos, size, maximized] = await Promise.all([w.outerPosition(), w.outerSize(), w.isMaximized()]).catch(() => [null, null, false] as const);
   const box = pos && size ? { x: pos.x, y: pos.y, width: size.width, height: size.height, maximized } : undefined;
   return { label: w.label, view: app.view, tabs, box };

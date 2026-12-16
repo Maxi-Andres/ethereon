@@ -38,8 +38,11 @@ export interface TermTab {
    *  cada host (id de lib/termschemes.ts; null = los de Settings; sin definir = los de cada
    *  host). Una terminal que sale del grupo vuelve a los suyos. Ver `tabScheme`. */
   scheme?: string | null;
-  /** Lo que mostraba antes de actualizar: se escribe apagado antes de volver a conectar. */
+  /** Lo que mostraba antes de cerrarse: se escribe apagado antes de volver a conectar. */
   replay?: string;
+  /** Al volver a abrirse: la sesion de Claude Code que corria ahi, para dejar escrito
+   *  `claude --resume <id>` apenas la shell muestre el prompt (ver cwdWatcher). */
+  resume?: string;
   title: string;
   /** El nombre lo puso la persona o el agente (`name_terminal`): ya no cambia con la carpeta. */
   named?: boolean;

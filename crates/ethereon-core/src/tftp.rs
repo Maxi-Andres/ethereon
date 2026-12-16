@@ -440,7 +440,15 @@ mod tests {
             let (_, _) = sock.recv_from(&mut buf).await.unwrap();
             assert_eq!(&buf[..4], &[0, 4, 0, (i + 1) as u8]);
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        assert_eq!(std::fs::read(dir.path().join("cfg/switch.cfg")).unwrap(), body);
+        // El servidor escribe el archivo despues de contestar el ultimo bloque: se espera a que
+        // este entero (con coverage, en CI, 50 ms fijos no alcanzaban).
+        let path = dir.path().join("cfg/switch.cfg");
+        for _ in 0..100 {
+            if std::fs::read(&path).is_ok_and(|b| b.len() == body.len()) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), body);
     }
 }

@@ -33,11 +33,24 @@ function fromOsc7(data: string): string | null {
 
 /** Lo que hay que hacer cada vez que la terminal avisa su carpeta: la guarda y, si se queda,
  *  le pone su nombre a la pestaña. `me` da el registro actual de la terminal (cambia si se
- *  mueve). Tambien lo usan los paneles de Etherm (que avisan la carpeta con "cwd"). */
-export function cwdWatcher(me: () => TermTab): (path: string | null) => void {
+ *  mueve). Tambien lo usan los paneles de Etherm (que avisan la carpeta con "cwd").
+ *
+ *  `type` escribe en la shell (false si todavia no hay): una terminal que vuelve a abrirse con
+ *  Claude corriendo de antes (`resume`) recibe `claude --resume <id>` sin Enter apenas muestra
+ *  el prompt (la shell avisa la carpeta en cada prompt), o a los 10 s si no lo avisa. */
+export function cwdWatcher(me: () => TermTab, type?: (text: string) => boolean): (path: string | null) => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let last: string | undefined;
+  const resume = () => {
+    const m = me();
+    const id = m.resume;
+    if (!id || !type) return;
+    if (!/^[A-Za-z0-9-]{1,64}$/.test(id)) return void (m.resume = undefined);
+    if (type(`claude --resume ${id}`)) m.resume = undefined;
+  };
+  if (me().resume) setTimeout(resume, 10_000);
   return (path: string | null) => {
+    resume();
     const m = me();
     // Cada prompt la repite: la espera solo vuelve a empezar si cambio de carpeta.
     if (!path || !m.local || path === last) return;
@@ -51,8 +64,8 @@ export function cwdWatcher(me: () => TermTab): (path: string | null) => void {
 }
 
 /** Escucha la carpeta de `t`. */
-export function watchCwd(t: Terminal, me: () => TermTab) {
-  const seen = cwdWatcher(me);
+export function watchCwd(t: Terminal, me: () => TermTab, type?: (text: string) => boolean) {
+  const seen = cwdWatcher(me, type);
   t.parser.registerOscHandler(9, (d) => {
     const p = fromOsc9(d);
     seen(p);

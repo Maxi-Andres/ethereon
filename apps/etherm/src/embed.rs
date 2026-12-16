@@ -104,6 +104,9 @@ pub enum Op {
         focus: bool,
         #[serde(default)]
         parent: Option<u64>,
+        /// Variables de entorno de mas para la shell (Ethereon pasa `ETHEREON_TERMINAL`).
+        #[serde(default)]
+        env: std::collections::BTreeMap<String, String>,
     },
     Bounds {
         id: u64,
@@ -155,6 +158,12 @@ pub enum Ev {
     Ready {
         id: u64,
         hwnd: u64,
+    },
+    /// El proceso de la shell del panel, cuando arranca: Ethereon mira si corre algo adentro
+    /// (claude, node...) antes de cerrar el panel.
+    Shell {
+        id: u64,
+        pid: u32,
     },
     Title {
         id: u64,
@@ -503,7 +512,8 @@ fn apply_region(hwnd: HWND, rect: Rect, holes: &[Rect]) {
     }
 }
 
-fn open(id: u64, shell: Option<String>, cwd: Option<String>, rect: Rect, visible: bool, focus: bool, parent: Option<u64>) -> Result<(), String> {
+#[allow(clippy::too_many_arguments)]
+fn open(id: u64, shell: Option<String>, cwd: Option<String>, rect: Rect, visible: bool, focus: bool, parent: Option<u64>, env: std::collections::BTreeMap<String, String>) -> Result<(), String> {
     // `[startup] load_time` cuenta desde que Ethereon pidio el panel.
     let asked = std::time::SystemTime::now();
     let t0 = Instant::now();
@@ -532,6 +542,7 @@ fn open(id: u64, shell: Option<String>, cwd: Option<String>, rect: Rect, visible
     };
     let args = shell_args(shell.as_deref());
     let mut shell = crate::startup_shell(&args, &cfg)?;
+    shell.env.extend(env);
     let own = config::has_overrides(&cfg, &shell.profile).then(|| config::effective(&cfg, &shell.profile));
     if own.as_ref().unwrap_or(&cfg).startup.load_time {
         crate::pty::timed(&mut shell, asked);
@@ -586,6 +597,12 @@ fn open(id: u64, shell: Option<String>, cwd: Option<String>, rect: Rect, visible
             return Err(e);
         }
     };
+    let pid = session.pty.pid_waiter(std::time::Duration::from_secs(30));
+    let _ = std::thread::Builder::new().name("embed-pid".into()).spawn(move || {
+        if let Some(pid) = pid() {
+            emit(Ev::Shell { id, pid });
+        }
+    });
     *session.shared.size.lock().unwrap() = alacritty_terminal::event::WindowSize { num_lines: rows as u16, num_cols: cols as u16, cell_width: m.cell_w as u16, cell_height: m.cell_h as u16 };
     let frame_timer = unsafe { CreateWaitableTimerExW(None, PCWSTR::null(), CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0) }.map_err(|e| e.to_string())?;
     let app = App {
@@ -882,7 +899,7 @@ fn reap() {
 
 fn handle(op: Op) {
     let r = match op {
-        Op::Open { id, shell, cwd, rect, visible, focus, parent } => open(id, shell, cwd, rect, visible, focus, parent).map_err(|e| (Some(id), e)),
+        Op::Open { id, shell, cwd, rect, visible, focus, parent, env } => open(id, shell, cwd, rect, visible, focus, parent, env).map_err(|e| (Some(id), e)),
         Op::Bounds { id, rect } => bounds(id, rect).map_err(|e| (Some(id), e)),
         Op::Visible { id, visible: v } => visible(id, v).map_err(|e| (Some(id), e)),
         Op::Holes { id, rects } => holes(id, rects).map_err(|e| (Some(id), e)),
@@ -1126,10 +1143,12 @@ mod tests {
     #[test]
     fn parses_every_op() {
         let open = parse(r#"{"op":"open","id":7,"shell":"gitbash","cwd":"C:\\dev","rect":[10,20,300,200],"visible":false,"focus":true,"parent":1234}"#).unwrap();
-        assert_eq!(open, Op::Open { id: 7, shell: Some("gitbash".into()), cwd: Some(r"C:\dev".into()), rect: r(10, 20, 300, 200), visible: false, focus: true, parent: Some(1234) });
+        assert_eq!(open, Op::Open { id: 7, shell: Some("gitbash".into()), cwd: Some(r"C:\dev".into()), rect: r(10, 20, 300, 200), visible: false, focus: true, parent: Some(1234), env: Default::default() });
         // Lo que falta, por defecto: visible, sin foco, shell y carpeta por defecto, la ventana de --embed.
         let open = parse(r#"{"op":"open","id":1,"shell":null,"cwd":null,"rect":[0,0,10,10]}"#).unwrap();
-        assert_eq!(open, Op::Open { id: 1, shell: None, cwd: None, rect: r(0, 0, 10, 10), visible: true, focus: false, parent: None });
+        assert_eq!(open, Op::Open { id: 1, shell: None, cwd: None, rect: r(0, 0, 10, 10), visible: true, focus: false, parent: None, env: Default::default() });
+        let open = parse(r#"{"op":"open","id":1,"rect":[0,0,10,10],"env":{"ETHEREON_TERMINAL":"ab12"}}"#).unwrap();
+        assert!(matches!(open, Op::Open { env, .. } if env.get("ETHEREON_TERMINAL").map(String::as_str) == Some("ab12")));
         assert_eq!(parse(r#"{"op":"bounds","id":2,"rect":[1,2,3,4]}"#).unwrap(), Op::Bounds { id: 2, rect: r(1, 2, 3, 4) });
         assert_eq!(parse(r#"{"op":"visible","id":2,"visible":false}"#).unwrap(), Op::Visible { id: 2, visible: false });
         assert_eq!(parse(r#"{"op":"holes","id":2,"rects":[[0,0,5,5],[10,10,1,1]]}"#).unwrap(), Op::Holes { id: 2, rects: vec![r(0, 0, 5, 5), r(10, 10, 1, 1)] });
@@ -1168,6 +1187,7 @@ mod tests {
     fn events_are_one_json_line() {
         assert_eq!(line(&Ev::Hello { version: "0.4.0".into() }), r#"{"ev":"hello","version":"0.4.0"}"#);
         assert_eq!(line(&Ev::Ready { id: 1, hwnd: 0x1234 }), r#"{"ev":"ready","id":1,"hwnd":4660}"#);
+        assert_eq!(line(&Ev::Shell { id: 1, pid: 42 }), r#"{"ev":"shell","id":1,"pid":42}"#);
         assert_eq!(line(&Ev::Title { id: 1, title: "a\nb \"c\"".into() }), r#"{"ev":"title","id":1,"title":"a\nb \"c\""}"#);
         assert_eq!(line(&Ev::Cwd { id: 1, path: r"C:\dev".into() }), r#"{"ev":"cwd","id":1,"path":"C:\\dev"}"#);
         assert_eq!(line(&Ev::Focus { id: 2 }), r#"{"ev":"focus","id":2}"#);

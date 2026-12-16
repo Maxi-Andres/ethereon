@@ -5,11 +5,12 @@
   import { FitAddon } from "@xterm/addon-fit";
   import { WebglAddon } from "@xterm/addon-webgl";
   import { ImageAddon } from "@xterm/addon-image";
+  import { Unicode11Addon } from "@xterm/addon-unicode11";
   import { Channel } from "@tauri-apps/api/core";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { api, errText, type TermEvent } from "../lib/api";
   import { testHost } from "../lib/hostkey.svelte";
-  import { app, goToTab, leaving, toast, type TermTab } from "../lib/state.svelte";
+  import { app, goToTab, leaving, tagOf, toast, type TermTab } from "../lib/state.svelte";
   import { comboOf, matches, prefs, pretty } from "../lib/prefs.svelte";
   import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
   import { cssVar } from "../lib/themes";
@@ -426,7 +427,7 @@
     try {
       fit.fit();
       const [c, r] = [term.cols, term.rows];
-      opened(await api.termOpenLocal(live.me().local!, c, r, live.me().cwd ?? null, channel()), c, r);
+      opened(await api.termOpenLocal(live.me().local!, c, r, live.me().cwd ?? null, tagOf(live.me()), channel()), c, r);
     } catch (e) {
       term.writeln(`\x1b[31m${errText(e)}\x1b[0m \x1b[2m${pretty(prefs.binds.refresh)} tries again\x1b[0m`);
       live.me().error = errText(e);
@@ -509,6 +510,12 @@
     t.options.fontFamily = atlasFont(t);
     const f = new FitAddon();
     t.loadAddon(f);
+    // Anchos de Unicode 11: los emoji (✅, ⚠️...) ocupan 2 celdas, como los cuentan Claude Code y
+    // casi todos los programas. Con los de Unicode 6 (los de xterm por defecto) ocupaban 1, y cada
+    // fila con un emoji quedaba corrida: las tablas con el borde roto y, al redibujar, letras
+    // mezcladas.
+    t.loadAddon(new Unicode11Addon());
+    t.unicode.activeVersion = "11";
     t.open(el);
     // WebGL dibuja los bloques y las lineas de caja a mano, pixel exacto, en vez de usar
     // los de la fuente (que casi nunca llenan la celda y dejan costuras). Si la placa de

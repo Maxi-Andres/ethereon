@@ -14,7 +14,7 @@
   import { prefs, pretty } from "../lib/prefs.svelte";
   import Scramble from "./Scramble.svelte";
   import { onMount } from "svelte";
-  import { app, attempt, closeMember, closeTab, goToTab, hasEtherm, openApprovals, openEtherm, rememberVaultView, toggleSidebar } from "../lib/state.svelte";
+  import { app, attempt, closeMember, closeTab, goToTab, hasEtherm, installUpdate, openApprovals, openEtherm, rememberVaultView, renameTerminal, toggleSidebar } from "../lib/state.svelte";
   import { flipMs, pop } from "../lib/motion";
   import { flip } from "svelte/animate";
   import { tick } from "svelte";
@@ -364,6 +364,9 @@
     if (key != null) f(key);
   }
   const menuTab = $derived(menu ? app.terms.find((t) => t.key === menu!.key) : undefined);
+  /** A que le cambia el nombre "Rename": la terminal del grupo, la pestaña o el grupo entero
+   *  (un mosaico lleva el nombre de su primer panel; archivos y aprobaciones no se nombran). */
+  const renameTarget = $derived(menuMember ?? (menuTab && !menuTab.sftp && !menuTab.approvals && !menuTab.layout ? menuTab : undefined));
   /** De que terminal es el resaltado del menu: la del grupo o la pestaña. */
   const hlTab = $derived(menuMember ?? menuTab);
   /** El menu es de una pestaña de grupo entera (no de una de sus terminales). */
@@ -475,6 +478,14 @@
 
   {#if menu}
     <div class="tabmenu card" style="left: {menu.x}px{menu.y != null ? `; top: ${menu.y}px` : ''}" role="menu" use:overlay>
+      {#if renameTarget}
+        <button role="menuitem" onclick={() => {
+          const t = renameTarget;
+          menu = null;
+          if (t) renameTerminal(t);
+        }}>Rename{renameTarget.members ? " group" : ""}</button>
+        <hr />
+      {/if}
       {#if menuMember}
         {@const solo = (menuTab?.members?.length ?? 0) < 2}
         <button role="menuitem" disabled={solo} onclick={() => {
@@ -646,7 +657,7 @@
     <button
       class="update"
       title="Ethereon {app.update.version}: restarts and locks the vault. Installs by itself when nobody is using it."
-      onclick={() => api.updateNow()}
+      onclick={() => installUpdate()}
     >
       <ArrowDownToLine size={13} /> Update
     </button>

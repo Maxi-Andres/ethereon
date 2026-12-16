@@ -439,6 +439,10 @@ export const api = {
   termClose: (id: number) => invoke<void>("term_close", { id }),
   /** Los programas que corren dentro de esas shells locales (claude, node...); vacio si nada. */
   termBusy: (ids: number[]) => invoke<string[]>("term_busy", { ids }),
+  ethermBusy: (ids: number[]) => invoke<string[]>("etherm_busy", { ids }),
+  /** Lo que corre en todas las shells locales (de todas las ventanas), antes de salir o actualizar. */
+  busyAll: () => invoke<string[]>("busy_all"),
+  appQuit: () => invoke<void>("app_quit"),
   /** Sube la imagen del portapapeles al host y devuelve su ruta (null si no hay imagen). */
   termPasteImage: (host: string) => invoke<string | null>("term_paste_image", { host }),
   /** Sube archivos de esta PC al host y devuelve sus rutas alli. */
@@ -470,8 +474,9 @@ export const api = {
     invoke<{ kind: string; label: string; needs_password: boolean }>("import_detect", { path }),
   importAuto: (path: string, password: string | null) => invoke<ImportSummary>("import_auto", { path, password }),
   localShells: () => invoke<LocalShell[]>("local_shells"),
-  termOpenLocal: (shell: string, cols: number, rows: number, cwd: string | null, onEvent: Channel<TermEvent>) =>
-    invoke<number>("term_open_local", { shell, cols, rows, cwd, onEvent }),
+  /** `terminal`: la etiqueta de la pestaña, que la shell recibe en ETHEREON_TERMINAL (ver tagOf). */
+  termOpenLocal: (shell: string, cols: number, rows: number, cwd: string | null, terminal: string, onEvent: Channel<TermEvent>) =>
+    invoke<number>("term_open_local", { shell, cols, rows, cwd, terminal, onEvent }),
   takeOpenHere: () => invoke<{ cwd: string; reuse: boolean; engine: "etherm" | null } | null>("take_open_here"),
   hotkeyGet: () => invoke<string | null>("hotkey_get"),
   hotkeySet: (combo: string | null) => invoke<void>("hotkey_set", { combo }),
@@ -488,8 +493,8 @@ export const api = {
   ethermHostStart: () => invoke<void>("etherm_host_start"),
   /** La pagina de esta ventana empieza: cierra los paneles que tenia (si se recargo). */
   ethermWindowReset: () => invoke<void>("etherm_window_reset"),
-  ethermPaneOpen: (shell: string | null, cwd: string | null, rect: EthermRect, visible: boolean, focus: boolean) =>
-    invoke<number>("etherm_pane_open", { shell, cwd, rect, visible, focus }),
+  ethermPaneOpen: (shell: string | null, cwd: string | null, rect: EthermRect, visible: boolean, focus: boolean, terminal: string) =>
+    invoke<number>("etherm_pane_open", { shell, cwd, rect, visible, focus, terminal }),
   ethermPaneAttach: (id: number, rect: EthermRect, visible: boolean) => invoke<void>("etherm_pane_attach", { id, rect, visible }),
   ethermPaneHandoff: (ids: number[], label: string) => invoke<void>("etherm_pane_handoff", { ids, label }),
   ethermPaneBounds: (id: number, rect: EthermRect) => invoke<void>("etherm_pane_bounds", { id, rect }),

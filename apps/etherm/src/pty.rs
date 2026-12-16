@@ -484,6 +484,22 @@ impl Pty {
         }
     }
 
+    /// Espera (hasta `max`) a que la shell arranque y devuelve su proceso; `None` si no arranco
+    /// o se cerro antes. La consola se abre en otro hilo (`spawn`), por eso se espera aparte.
+    pub fn pid_waiter(&self, max: std::time::Duration) -> impl FnOnce() -> Option<u32> + Send + 'static {
+        let inner = self.inner.clone();
+        move || {
+            let start = std::time::Instant::now();
+            while start.elapsed() < max && !inner.closed.load(Ordering::Acquire) {
+                if let Some(pid) = inner.child.lock().unwrap().as_ref().and_then(|c| c.process_id()) {
+                    return Some(pid);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            None
+        }
+    }
+
     /// Cierra la consola: el lector recibe fin de archivo y termina.
     pub fn close(&self) {
         self.inner.closed.store(true, Ordering::Release);

@@ -9,6 +9,7 @@
   let field = $state<HTMLInputElement>();
   $effect(() => {
     (field ?? ok)?.focus();
+    field?.select();
   });
 
   function onKey(e: KeyboardEvent) {
@@ -37,13 +38,13 @@
           type={c.input.secret ? "password" : "text"}
           placeholder={c.input.placeholder}
           bind:value={c.value}
-          onkeydown={(e) => e.key === "Enter" && c.value && (e.preventDefault(), c.resolve?.(true))}
+          onkeydown={(e) => e.key === "Enter" && (c.value || c.input?.empty) && (e.preventDefault(), c.resolve?.(true))}
         />
       {/if}
     </div>
     <div class="row actions">
       <button class="btn" onclick={() => c.resolve?.(false)}>Cancel</button>
-      <button bind:this={ok} class="btn {c.danger ? 'danger solid' : 'primary'}" disabled={!!c.input && !c.value} onclick={() => c.resolve?.(true)}>
+      <button bind:this={ok} class="btn {c.danger ? 'danger solid' : 'primary'}" disabled={!!c.input && !c.value && !c.input.empty} onclick={() => c.resolve?.(true)}>
         {c.confirm}
       </button>
     </div>

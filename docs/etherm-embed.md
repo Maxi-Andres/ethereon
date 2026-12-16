@@ -42,7 +42,7 @@ Ethereon → Etherm (stdin):
 
 | op | fields | meaning |
 |---|---|---|
-| `open` | `id` (u64), `shell` (Ethereon local shell id or null = default), `cwd` (string or null), `rect` [x,y,w,h], `visible` bool, `focus` bool | create a pane |
+| `open` | `id` (u64), `shell` (Ethereon local shell id or null = default), `cwd` (string or null), `rect` [x,y,w,h], `visible` bool, `focus` bool, `env` (object, optional: extra environment variables for the shell, `ETHEREON_TERMINAL`) | create a pane |
 | `bounds` | `id`, `rect` | move / resize (coalesce: only the last per id per tick matters) |
 | `visible` | `id`, `visible` | show / hide (tab switched away, workspace member hidden) |
 | `holes` | `id`, `rects` [[x,y,w,h]...] (parent client coords) | Ethereon overlays covering the pane: exclude them with `SetWindowRgn` so the webview shows through. Empty list = whole pane |
@@ -59,6 +59,7 @@ Etherm → Ethereon (stdout; nothing else may be printed on stdout):
 |---|---|---|
 | `hello` | `version` | host started |
 | `ready` | `id`, `hwnd` | pane created and drawn once |
+| `shell` | `id`, `pid` | the pane's shell process started (Ethereon asks before closing a pane with something running in it) |
 | `title` | `id`, `title` | shell title (OSC 0/2) |
 | `cwd` | `id`, `path` | OSC 7 / OSC 9;9 working directory |
 | `focus` | `id` | the pane got focus (click): Ethereon marks it active |

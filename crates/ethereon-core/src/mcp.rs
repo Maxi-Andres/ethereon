@@ -14,7 +14,8 @@
 //! Herramientas: `list_hosts`, `run`, `download` / `upload` (archivos por SFTP, solo en
 //! los hosts SSH que lo tienen prendido en sus reglas; ver `transfer.rs`) y `console_read` /
 //! `console_send` (la consola serial en vivo, sin esperar un prompt; ver
-//! `Broker::agent_console`). No hay ninguna para desbloquear, leer secretos ni cambiar
+//! `Broker::agent_console`), y `name_terminal` (el nombre de la pestaña de Ethereon donde corre
+//! el agente). No hay ninguna para desbloquear, leer secretos ni cambiar
 //! reglas: eso no existe del lado del agente.
 
 use axum::extract::State;
@@ -60,7 +61,9 @@ Hosts that list_hosts shows with \"files\": true also take download(host, path) 
 local_path) over SFTP, with the same mode and forbidden paths as run (inspect hosts: download only). download \
 returns the text with secrets replaced by ***; binary files are refused. Never upload a file you edited from a \
 download that had masked secrets: the *** would replace the real ones. \
-If a command or transfer is rejected, do not try to get around the rule; tell the user.";
+If a command or transfer is rejected, do not try to get around the rule; tell the user. \
+When you run inside a terminal of Ethereon, the environment variable ETHEREON_TERMINAL is set: name_terminal(terminal, \
+name) gives that tab a short name, so the user can tell their terminals apart.";
 
 pub fn router(b: Arc<Broker>) -> Router {
     Router::new()
@@ -76,6 +79,25 @@ pub async fn serve(b: Arc<Broker>, addr: SocketAddr) -> std::io::Result<()> {
 
 fn tools() -> Value {
     json!([
+        {
+            "name": "name_terminal",
+            "description": "Give the Ethereon terminal you are running in a short name (2 to 4 words, at most 40 \
+                characters) that says what you are doing there, like \"Fix login bug\" or \"Etherm settings\": the \
+                user often has several terminals in the same folder and the folder name does not tell them apart. \
+                `terminal` is the value of the ETHEREON_TERMINAL environment variable of your shell (read it with \
+                `echo $ETHEREON_TERMINAL` in bash or `$env:ETHEREON_TERMINAL` in PowerShell); if it is empty, you are \
+                not in an Ethereon terminal and there is nothing to name. Use it when the user asks, and when you \
+                start on a clearly different task in that terminal.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "terminal": { "type": "string", "description": "The value of ETHEREON_TERMINAL." },
+                    "name": { "type": "string", "description": "The new name: short, in the user's language." }
+                },
+                "required": ["terminal", "name"],
+                "additionalProperties": false
+            }
+        },
         {
             "name": "list_hosts",
             "description": "List the hosts you can use: name, transport (ssh, or serial for a console cable), group, \
@@ -397,6 +419,10 @@ async fn call(b: &Broker, ctx: Option<&AgentCtx>, _session: &str, client: &str, 
                 Err(e) => tool_text(e.to_string(), true),
             }
         }
+        "name_terminal" => match b.agent_name_terminal(ctx, &s("terminal"), &s("name")) {
+            Ok(name) => tool_text(format!("The terminal is now named \"{name}\"."), false),
+            Err(e) => tool_text(e.to_string(), true),
+        },
         "console_read" | "console_send" => {
             let host = s("host");
             if host.is_empty() {

@@ -21,7 +21,7 @@
 //! manda asi.
 
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -80,7 +80,18 @@ pub type Rect = [i32; 4];
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 pub enum Op {
-    Open { id: u64, parent: u64, shell: Option<String>, cwd: Option<String>, rect: Rect, visible: bool, focus: bool },
+    Open {
+        id: u64,
+        parent: u64,
+        shell: Option<String>,
+        cwd: Option<String>,
+        rect: Rect,
+        visible: bool,
+        focus: bool,
+        /// Variables de entorno de mas para la shell: `ETHEREON_TERMINAL` (ver `terminal::TERMINAL_VAR`).
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        env: BTreeMap<String, String>,
+    },
     Reparent { id: u64, parent: u64, rect: Rect, visible: bool },
     Bounds { id: u64, rect: Rect },
     Visible { id: u64, visible: bool },
@@ -115,6 +126,8 @@ pub enum Ev {
         #[serde(default)]
         hwnd: serde_json::Value,
     },
+    /// El proceso de la shell del panel (no se le pasa a la interfaz: ver `Embeds::busy`).
+    Shell { id: u64, pid: u32 },
     Title { id: u64, title: String },
     Cwd { id: u64, path: String },
     Focus { id: u64 },
@@ -142,7 +155,7 @@ impl Ev {
     /// El panel del aviso (los de todo el proceso no tienen).
     pub fn pane(&self) -> Option<u64> {
         match self {
-            Ev::Ready { id, .. } | Ev::Title { id, .. } | Ev::Cwd { id, .. } | Ev::Focus { id } | Ev::Key { id, .. } | Ev::Bell { id } | Ev::Exit { id, .. } => Some(*id),
+            Ev::Ready { id, .. } | Ev::Shell { id, .. } | Ev::Title { id, .. } | Ev::Cwd { id, .. } | Ev::Focus { id } | Ev::Key { id, .. } | Ev::Bell { id } | Ev::Exit { id, .. } => Some(*id),
             Ev::Error { id, .. } => *id,
             Ev::Hello { .. } | Ev::Gone { .. } => None,
         }
@@ -242,6 +255,8 @@ pub struct Embeds {
     /// Los que se mudaron a otra ventana (`etherm_pane_handoff`) y esa todavia no tomo.
     pending: Mutex<HashSet<u64>>,
     keys: Mutex<Vec<String>>,
+    /// El proceso de la shell de cada panel (evento "shell"), para `busy`.
+    shells: Mutex<HashMap<u64, u32>>,
     gen: AtomicU64,
     next: AtomicU64,
 }
@@ -254,6 +269,7 @@ impl Embeds {
             let mut host = self.host.lock().unwrap();
             if host.as_ref().is_some_and(|h| h.gen == gen) {
                 self.panes.lock().unwrap().clear();
+                self.shells.lock().unwrap().clear();
                 host.take()
             } else {
                 None
@@ -264,6 +280,18 @@ impl Embeds {
             h.quit(); // ya termino: solo lo espera
         }
         was
+    }
+
+    /// Los procesos de las shells de esos paneles (de todos, con `None`) que siguen abiertos.
+    pub fn shell_pids(&self, ids: Option<&[u64]>) -> Vec<u32> {
+        let panes = self.panes.lock().unwrap();
+        self.shells
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(id, _)| panes.contains_key(id) && ids.is_none_or(|ids| ids.contains(id)))
+            .map(|(_, pid)| *pid)
+            .collect()
     }
 
     fn owner(&self, id: u64) -> Option<String> {
@@ -338,6 +366,16 @@ fn spawn(app: &AppHandle, hwnd: u64, gen: u64, keys: Vec<String>) -> Result<Host
     std::thread::spawn(move || {
         let st = h.state::<Embeds>();
         pump(std::io::BufReader::new(stdout), |ev| {
+            match &ev {
+                Ev::Shell { id, pid } => {
+                    st.shells.lock().unwrap().insert(*id, *pid);
+                    return;
+                }
+                Ev::Exit { id, .. } => {
+                    st.shells.lock().unwrap().remove(id);
+                }
+                _ => {}
+            }
             // A la ventana de su panel; lo que no es de un panel, a todas.
             match ev.pane() {
                 // Con "exit" el panel sigue anotado: la interfaz lo cierra (`close`) al cerrar
@@ -434,13 +472,15 @@ pub fn etherm_pane_open(
     rect: Rect,
     visible: bool,
     focus: bool,
+    terminal: Option<String>,
 ) -> Result<u64, ethereon_core::Error> {
     let st = app.state::<Embeds>();
     let parent = hwnd_of(&window).map_err(err)?;
     let host = ensure(&app, &st, parent).map_err(err)?;
     let id = st.next.fetch_add(1, Ordering::SeqCst) + 1;
     st.panes.lock().unwrap().insert(id, window.label().to_string());
-    let op = Op::Open { id, parent, shell: embed_shell(shell.as_deref()), cwd: cwd.filter(|c| !c.is_empty()), rect, visible, focus };
+    let env = crate::terminal::terminal_tag(terminal).map(|t| (crate::terminal::TERMINAL_VAR.to_string(), t)).into_iter().collect();
+    let op = Op::Open { id, parent, shell: embed_shell(shell.as_deref()), cwd: cwd.filter(|c| !c.is_empty()), rect, visible, focus, env };
     if !host.as_ref().is_some_and(|h| h.send(&op)) {
         st.panes.lock().unwrap().remove(&id);
         return Err(err("Etherm stopped".into()));
@@ -545,6 +585,13 @@ pub fn etherm_pane_input(app: AppHandle, window: tauri::WebviewWindow, id: u64, 
     app.state::<Embeds>().send_owned(window.label(), id, &Op::Input { id, text });
 }
 
+/// Lo que corre dentro de las shells de esos paneles (ver `terminal::running_in`): la interfaz
+/// pregunta antes de cerrar una pestaña de Etherm con algo andando.
+#[tauri::command]
+pub fn etherm_busy(app: AppHandle, ids: Vec<u64>) -> Vec<String> {
+    crate::terminal::running_in(&app.state::<Embeds>().shell_pids(Some(&ids)))
+}
+
 #[tauri::command]
 pub fn etherm_pane_close(app: AppHandle, window: tauri::WebviewWindow, id: u64) {
     let st = app.state::<Embeds>();
@@ -584,7 +631,7 @@ mod tests {
 
     #[test]
     fn ops_are_json_lines() {
-        let open = Op::Open { id: 7, parent: 0x1234, shell: None, cwd: Some(r"C:\Users\x".into()), rect: [1, 2, 300, 200], visible: true, focus: false };
+        let open = Op::Open { id: 7, parent: 0x1234, shell: None, cwd: Some(r"C:\Users\x".into()), rect: [1, 2, 300, 200], visible: true, focus: false, env: BTreeMap::new() };
         let l = open.line();
         assert!(l.ends_with('\n') && !l[..l.len() - 1].contains('\n'));
         let v: serde_json::Value = serde_json::from_str(&l).unwrap();

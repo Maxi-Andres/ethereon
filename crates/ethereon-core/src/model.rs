@@ -27,7 +27,8 @@ pub struct VaultData {
     pub settings: Settings,
     /// Como estaban las ventanas y pestañas antes de una actualizacion, con el texto que
     /// tenia cada terminal (puede tener secretos: por eso va aca y no en un archivo). Lo
-    /// guarda la interfaz al actualizar y lo usa una sola vez, al desbloquear.
+    /// guarda la interfaz al actualizar, al salir y al cerrar la ventana principal, y lo usa
+    /// una sola vez, al desbloquear.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_session: Option<serde_json::Value>,
 }

@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { homeDir } from "@tauri-apps/api/path";
 import { park } from "./live";
-import { ask } from "./confirm.svelte";
+import { ask, prompt } from "./confirm.svelte";
 import { prefs } from "./prefs.svelte";
 import { api, errText, fileProtoOf, type Alert, type Approval, type InspectWindow, type Snapshot, type Status, type UpdateInfo } from "./api";
 
@@ -41,6 +41,11 @@ export interface TermTab {
   /** Lo que mostraba antes de actualizar: se escribe apagado antes de volver a conectar. */
   replay?: string;
   title: string;
+  /** El nombre lo puso la persona o el agente (`name_terminal`): ya no cambia con la carpeta. */
+  named?: boolean;
+  /** Shell local: su etiqueta, que la shell recibe en ETHEREON_TERMINAL para que el agente que
+   *  corre adentro pueda nombrar esta pestaña (ver tagOf y "terminal_name"). */
+  tag?: string;
   alive: boolean;
   /** Conectando todavia (la lista de un grupo lo muestra). */
   connecting?: boolean;
@@ -76,6 +81,51 @@ export interface TermTab {
 /** Sesiones que se estan mudando (a otra ventana, pestaña o panel): al desmontarse su
  *  terminal no se cierran, las toma la nueva. Por id de sesion, no por objeto. */
 export const leaving = new Set<number>();
+
+/** La etiqueta de una terminal (se crea la primera vez). Sigue con ella al mudarse y al volver
+ *  a abrirse despues de reiniciar. */
+export function tagOf(t: TermTab): string {
+  return (t.tag ??= crypto.randomUUID().replace(/-/g, "").slice(0, 16));
+}
+
+/** Busca la terminal con esa etiqueta en esta ventana (suelta, en un grupo o en un mosaico). */
+function byTag(tag: string): { leaf: TermTab; top: TermTab } | undefined {
+  for (const top of app.terms) for (const leaf of top.members ?? [top]) if (leaf.tag === tag) return { leaf, top };
+  return undefined;
+}
+
+/** Le pone nombre propio a una terminal (vacio: vuelve al de su carpeta, o al host). */
+export function nameTerminal(t: TermTab, name: string) {
+  const v = name.trim().replace(/\s+/g, " ").slice(0, 40);
+  t.named = !!v || undefined;
+  t.title = v || (t.local && t.cwd ? folderOf(t.cwd) : t.host);
+  // En un mosaico la pestaña lleva el nombre de su primer panel.
+  const parent = app.terms.find((p) => p.layout && p.members?.[0]?.key === t.key);
+  if (parent) parent.title = t.title;
+}
+
+/** "Rename" (clic derecho o doble clic en la lista de un grupo): pide el nombre. Una terminal
+ *  vacia vuelve al nombre de su carpeta; un grupo no puede quedar sin nombre. */
+export async function renameTerminal(t: TermTab) {
+  const group = !!t.members && !t.layout;
+  const v = await prompt({
+    title: group ? "Rename group" : "Rename terminal",
+    body: group ? undefined : t.local ? "Leave it empty to go back to the folder name." : "Leave it empty to go back to the host name.",
+    value: t.title,
+    placeholder: t.title,
+    confirm: "Rename",
+    empty: !group,
+  });
+  if (v === null) return;
+  if (group) {
+    if (v.trim()) t.title = v.trim().replace(/\s+/g, " ").slice(0, 40);
+  } else nameTerminal(t, v);
+}
+
+const folderOf = (p: string) => {
+  const s = p.replace(/[\\/]+$/, "");
+  return s.split(/[\\/]/).pop() || s || "/";
+};
 
 let lastKey = Date.now();
 /** Claves unicas aunque se creen varias en el mismo milisegundo. */
@@ -227,6 +277,11 @@ export function start() {
   });
   listen<Alert[]>("alerts", (e) => {
     app.alerts = e.payload;
+  });
+  // El agente nombro la terminal donde corre (MCP name_terminal): si es de esta ventana.
+  listen<{ terminal: string; name: string }>("terminal_name", (e) => {
+    const hit = byTag(e.payload.terminal);
+    if (hit) nameTerminal(hit.leaf, e.payload.name);
   });
   listen<ConnLine & { host: string }>("connlog", (e) => {
     const { host, ts, line } = e.payload;
@@ -390,6 +445,8 @@ export function dissolveGroup(ws: TermTab) {
   ws.error = m.error;
   ws.failedAt = m.failedAt;
   ws.highlight = m.highlight;
+  ws.named = m.named;
+  ws.tag = m.tag;
   ws.scheme = undefined;
   ws.members = undefined;
   ws.activeMember = undefined;
@@ -409,27 +466,56 @@ export async function closeTab(key: number) {
   closeTerminal(key);
 }
 
-/** Las sesiones de shells locales de una pestaña (de todas sus terminales, si es un grupo o
- *  un mosaico). */
-function localSids(t: TermTab): number[] {
-  return t.members ? t.members.flatMap(localSids) : t.local && t.sid ? [t.sid] : [];
+/** Las terminales de verdad de una pestaña (sus miembros, si es un grupo o un mosaico). */
+const leaves = (t: TermTab): TermTab[] => (t.members ? t.members.flatMap(leaves) : [t]);
+
+/** Lo que corre (claude, node...) dentro de las shells locales de esas pestañas, de Ethereon
+ *  (por sesion) y de Etherm (por panel). SSH no cuenta: no se sabe que corre del otro lado. */
+async function busyIn(tabs: TermTab[]): Promise<string[]> {
+  const all = tabs.flatMap(leaves).filter((m) => m.local);
+  const sids = all.flatMap((m) => (!m.engine && m.sid ? [m.sid] : []));
+  const eids = all.flatMap((m) => (m.engine && m.eid ? [m.eid] : []));
+  const [a, b] = await Promise.all([
+    sids.length ? api.termBusy(sids).catch(() => [] as string[]) : [],
+    eids.length ? api.ethermBusy(eids).catch(() => [] as string[]) : [],
+  ]);
+  return [...new Set([...a, ...b])];
 }
 
-/** Antes de cerrar: si en esas shells locales corre algo (claude, npm run dev...), pregunta,
- *  porque cerrarlas lo mata y se pierde lo que estaba haciendo. Sin nada corriendo, cierra sin
- *  preguntar. SSH no cuenta: no se sabe que corre del otro lado. */
-export async function okToClose(t: TermTab | undefined): Promise<boolean> {
-  const ids = t ? localSids(t) : [];
-  if (!ids.length) return true;
-  const busy = await api.termBusy(ids).catch(() => [] as string[]);
-  if (!busy.length) return true;
-  const names = busy.length === 1 ? busy[0] : `${busy.slice(0, -1).join(", ")} and ${busy[busy.length - 1]}`;
+/** Si corre algo en `busy`, pregunta antes de `what` ("Closing this terminal", "Quitting
+ *  Ethereon"...), porque lo mata y se pierde lo que estaba haciendo. Sin nada, sigue sin
+ *  preguntar. */
+export function okToStop(busy: string[], what: string, confirm: string): Promise<boolean> {
+  if (!busy.length) return Promise.resolve(true);
+  const one = busy.length === 1;
+  const names = one ? busy[0] : `${busy.slice(0, -1).join(", ")} and ${busy[busy.length - 1]}`;
   return ask({
-    title: `${names} ${busy.length === 1 ? "is" : "are"} still running`,
-    body: `Closing ${t!.members ? "this group" : "this terminal"} stops ${busy.length === 1 ? "it" : "them"}, and whatever ${busy.length === 1 ? "it was" : "they were"} doing is lost.`,
-    confirm: "Close anyway",
+    title: `${names} ${one ? "is" : "are"} still running`,
+    body: `${what} stops ${one ? "it" : "them"}, and whatever ${one ? "it was" : "they were"} doing is lost.`,
+    confirm,
     danger: true,
   });
+}
+
+/** Antes de cerrar una pestaña, una terminal de un grupo o un panel del mosaico. */
+export async function okToClose(t: TermTab | undefined): Promise<boolean> {
+  if (!t) return true;
+  return okToStop(await busyIn([t]), `Closing ${t.members ? "this group" : "this terminal"}`, "Close anyway");
+}
+
+/** Antes de cerrar esta ventana: todas sus pestañas se cortan. */
+export async function okToCloseWindow(): Promise<boolean> {
+  return okToStop(await busyIn(app.terms), "Closing the window", "Close anyway");
+}
+
+/** Antes de salir o de actualizar: se cortan las shells de todas las ventanas. */
+export async function okToStopAll(what: string, confirm: string): Promise<boolean> {
+  return okToStop(await api.busyAll().catch(() => [] as string[]), what, confirm);
+}
+
+/** Instala la actualizacion (reinicia la app) si nada se corta, o si la persona dice que si. */
+export async function installUpdate() {
+  if (await okToStopAll("Updating restarts Ethereon, which", "Update anyway")) api.updateNow();
 }
 
 /** Saca la pestaña de la lista (cerrandola o porque se va a otra ventana). */

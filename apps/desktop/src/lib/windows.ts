@@ -8,13 +8,15 @@ import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "./api";
-import { app, closeTerminal, leaving, newKey, toast, type TermTab, type View } from "./state.svelte";
+import { app, closeTerminal, leaving, newKey, okToCloseWindow, okToStopAll, toast, type TermTab, type View } from "./state.svelte";
 import { drop, remap, type Tile } from "./tiles.svelte";
 import { sizeOf, textOf } from "./live";
 
 /** Lo que viaja de una ventana a otra. */
 interface Moved {
   title: string;
+  named?: boolean;
+  tag?: string;
   host: string;
   local?: string;
   cwd?: string;
@@ -42,6 +44,8 @@ interface Moved {
 
 const pack = (t: TermTab): Moved => ({
   title: t.title,
+  named: t.named,
+  tag: t.tag,
   host: t.host,
   local: t.local,
   cwd: t.cwd,
@@ -78,6 +82,8 @@ function unpack(m: Moved): TermTab {
     scheme: m.scheme,
     replay: m.replay,
     title: m.title,
+    named: m.named,
+    tag: m.tag,
     alive: true,
     attach: m.attach,
     size: m.size,
@@ -231,12 +237,14 @@ async function take() {
   if (!(await invoke<boolean>("window_test_mode").catch(() => false))) await w.setFocus();
 }
 
-// ---- sesion de antes de actualizar
+// ---- la sesion: lo que habia abierto, para volver a abrirlo igual
 //
-// Al actualizar se cortan todas las conexiones. Antes, cada ventana cuenta que tiene (el
-// backend la guarda en el vault) y al desbloquear la principal vuelve a abrir todo igual:
-// las mismas ventanas en el mismo lugar, las pestañas, mosaicos y grupos, y en cada
-// terminal lo que se veia, apagado, antes de reconectar.
+// Al actualizar o salir (Quit) se cortan todas las conexiones, y al cerrar la ventana principal
+// las de sus pestañas; si la app se cae o se apaga la PC, tambien. Cada minuto, y antes de
+// cualquiera de esos cierres, cada ventana cuenta que tiene (el backend la guarda en el vault)
+// y al desbloquear la principal vuelve a abrir todo igual: las mismas ventanas en el mismo
+// lugar, las pestañas, mosaicos y grupos con sus nombres, cada shell local en la carpeta donde
+// estaba, y en cada terminal lo que se veia, apagado, antes de reconectar.
 
 /** Lo que cuenta cada ventana. */
 interface Part {
@@ -253,29 +261,42 @@ const packSaved = (t: TermTab): Moved => ({
   size: undefined,
   // Despues de reiniciar no hay panel de Etherm que tomar: se abre uno nuevo en su carpeta.
   eid: undefined,
-  replay: t.sftp || t.approvals || t.members || t.engine ? undefined : textOf(t.key),
+  // Las ultimas 100 lineas: alcanzan para ver en que se estaba (y el `claude --resume`).
+  replay: t.sftp || t.approvals || t.members || t.engine ? undefined : textOf(t.key, 100),
   members: t.members?.map(packSaved),
 });
 
-async function saveSession() {
+async function sessionPart(): Promise<Part> {
   const w = getCurrentWindow();
   const tabs = app.terms.map((t) => ({ ...packSaved(t), current: t.key === app.activeTerm || undefined }));
   const [pos, size, maximized] = await Promise.all([w.outerPosition(), w.outerSize(), w.isMaximized()]).catch(() => [null, null, false] as const);
   const box = pos && size ? { x: pos.x, y: pos.y, width: size.width, height: size.height, maximized } : undefined;
-  const part: Part = { label: w.label, view: app.view, tabs, box };
-  await invoke("session_part", { part }).catch(() => {});
+  return { label: w.label, view: app.view, tabs, box };
 }
 
-/** En la principal, al desbloquear: vuelve a abrir lo que habia antes de actualizar. */
+async function saveSession() {
+  await invoke("session_part", { part: await sessionPart() }).catch(() => {});
+}
+
+/** Cerrar una ventana corta sus pestañas: si en alguna corre algo, pregunta. La principal,
+ *  ademas, guarda las suyas para abrirlas igual cuando vuelva. */
+async function onClose(e: { preventDefault(): void }) {
+  if (!(await okToCloseWindow())) return e.preventDefault();
+  if (!app.detached) await invoke("session_keep", { part: await sessionPart() }).catch(() => {});
+}
+
+/** En la principal, al desbloquear: vuelve a abrir lo que habia antes de actualizar, salir o
+ *  cerrarla. */
 export async function restoreSession() {
   const parts = await invoke<Part[] | null>("session_take").catch(() => null);
   if (!parts?.length) return;
-  // Si la instalacion fallo, la app no se reinicio y todo sigue abierto: no duplicar.
+  // Si la instalacion fallo, la app no se reinicio y todo sigue abierto: no duplicar. Con la
+  // principal recien abierta (se habia cerrado), las otras ventanas siguen y no se repiten.
   const others = (await invoke<string[]>("term_windows").catch(() => [] as string[])).filter((l) => l !== "main");
-  if (app.terms.length || others.length) return;
+  if (app.terms.length) return;
   let n = 0;
   for (const p of parts) {
-    if (!p.tabs.length) continue;
+    if (!p.tabs.length || (p.label !== "main" && others.length)) continue;
     n += p.tabs.length;
     if (p.label !== "main") {
       await invoke("term_window_open", { tabs: p.tabs, x: null, y: null, place: p.box ?? null }).catch(() => {});
@@ -289,7 +310,7 @@ export async function restoreSession() {
     if (p.view === "terminal" && !app.activeTerm) app.activeTerm = app.terms[0].key;
     if (p.view === "terminal") app.view = "terminal";
   }
-  if (n) toast(n === 1 ? "Reopened the tab you had before the update" : `Reopened the ${n} tabs you had before the update`);
+  if (n) toast(n === 1 ? "Reopened the tab you had open" : `Reopened the ${n} tabs you had open`);
 }
 
 let started = false;
@@ -300,5 +321,11 @@ export function initWindows() {
   listen("take-tabs", () => take());
   listen<{ x: number; y: number } | null>("drag-hover", (e) => remoteHover(e.payload));
   listen("session-save", () => saveSession());
+  getCurrentWindow().onCloseRequested(onClose);
+  // Quit de la bandeja con algo corriendo: pregunta aca (ver `ask_quit` en lib.rs).
+  if (!app.detached)
+    listen("quit-ask", async () => {
+      if (await okToStopAll("Quitting Ethereon", "Quit anyway")) api.appQuit();
+    });
   take();
 }

@@ -9,6 +9,10 @@ export interface Ask {
 export interface Prompt extends Ask {
   placeholder?: string;
   secret?: boolean;
+  /** Lo que ya trae escrito (seleccionado, para reemplazarlo de una). */
+  value?: string;
+  /** Se puede confirmar vacio (por ejemplo, para volver al nombre de siempre). */
+  empty?: boolean;
 }
 
 export const confirmState = $state({
@@ -18,7 +22,7 @@ export const confirmState = $state({
   confirm: "OK",
   danger: false,
   /** Con input, el modal pide un texto (por ejemplo una contraseña). */
-  input: null as null | { placeholder: string; secret: boolean },
+  input: null as null | { placeholder: string; secret: boolean; empty: boolean },
   value: "",
   resolve: null as ((ok: boolean) => void) | null,
 });
@@ -49,8 +53,8 @@ export function prompt(o: Prompt): Promise<string | null> {
       body: o.body ?? "",
       confirm: o.confirm ?? "OK",
       danger: o.danger ?? false,
-      input: { placeholder: o.placeholder ?? "", secret: o.secret ?? false },
-      value: "",
+      input: { placeholder: o.placeholder ?? "", secret: o.secret ?? false, empty: o.empty ?? false },
+      value: o.value ?? "",
       open: true,
       resolve: (ok: boolean) => {
         confirmState.open = false;

@@ -8,7 +8,7 @@
   import TermPane from "./TermPane.svelte";
   import EthermPane from "./EthermPane.svelte";
   import ConnState from "./ConnState.svelte";
-  import { closeMember, type TermTab } from "../lib/state.svelte";
+  import { closeMember, renameTerminal, type TermTab } from "../lib/state.svelte";
   import { popMember } from "../lib/tiles.svelte";
   import { prefs } from "../lib/prefs.svelte";
   import { tabStyle } from "../lib/hostcolors.svelte";
@@ -196,6 +196,7 @@
         tabindex="-1"
         onpointerdown={(e) => itemDown(e, m.key)}
         onclick={() => (tab.activeMember = m.key)}
+        ondblclick={() => renameTerminal(m)}
         onkeydown={() => {}}
         onauxclick={(e) => e.button === 1 && closeMember(tab, m.key)}
         oncontextmenu={(e) => {

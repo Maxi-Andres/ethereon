@@ -150,6 +150,55 @@ fn defer(app: &AppHandle, f: fn(&AppHandle)) {
     });
 }
 
+/// Quit de la bandeja. Si en alguna shell local corre algo (claude, npm run dev...), salir lo
+/// corta: se pregunta antes. Con la ventana principal, en ella (el mismo modal que al cerrar una
+/// pestaña, que despues llama a `app_quit`); sin ella, con un dialogo de Windows.
+fn ask_quit(app: &AppHandle) {
+    let busy = terminal::busy_everywhere(app);
+    if busy.is_empty() {
+        return quit_now(app);
+    }
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+        let _ = app.emit_to("main", "quit-ask", &busy);
+        return;
+    }
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    let (names, one) = (busy.join(", "), busy.len() == 1);
+    let h = app.clone();
+    app.dialog()
+        .message(format!(
+            "Quitting Ethereon stops {}, and whatever {} doing is lost.",
+            if one { "it" } else { "them" },
+            if one { "it was" } else { "they were" }
+        ))
+        .title(format!("{names} {} still running", if one { "is" } else { "are" }))
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom("Quit anyway".into(), "Cancel".into()))
+        .show(move |ok| {
+            if ok {
+                quit_now(&h);
+            }
+        });
+}
+
+/// Sale: antes guarda lo que habia abierto en cada ventana, para volver a abrirlo igual.
+fn quit_now(app: &AppHandle) {
+    let h = app.clone();
+    tauri::async_runtime::spawn(async move {
+        updater::save_session(&h).await;
+        h.exit(0);
+    });
+}
+
+/// La persona confirmo salir aunque algo corria (ver `ask_quit`).
+#[tauri::command]
+fn app_quit(app: AppHandle) {
+    quit_now(&app);
+}
+
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Open Ethereon", true, None::<&str>)?;
     let agent = CheckMenuItem::with_id(app, "agent", "Agent access", true, false, None::<&str>)?;
@@ -175,7 +224,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                 let b = app.state::<AppState>().broker.clone();
                 tauri::async_runtime::spawn(async move { b.lock().await });
             }
-            "quit" => app.exit(0),
+            "quit" => ask_quit(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, e| {
@@ -286,6 +335,8 @@ pub fn run() {
                 log::warn!("{e}");
             }
             updater::start(handle.clone());
+            // Lo que hay abierto se guarda cada minuto: si la app se cae o se apaga la PC, vuelve igual.
+            updater::autosave(handle.clone());
             // Despues de una actualizacion vuelve como estaba; si no, respeta --hidden
             // (el arranque con Windows).
             let relaunch = updater::take_relaunch(&handle);
@@ -347,6 +398,10 @@ pub fn run() {
             commands::serial_ports,
             commands::open_link,
             updater::session_part,
+            updater::session_keep,
+            app_quit,
+            terminal::busy_all,
+            etherm::etherm_busy,
             updater::session_take,
             commands::host_trust,
             commands::cred_save,

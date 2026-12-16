@@ -1,5 +1,6 @@
-//! La sesion de la interfaz que se guarda antes de actualizar: vive cifrada en el vault,
-//! sobrevive a bloquear y desbloquear, se entrega una sola vez y no sale en los exports.
+//! La sesion de la interfaz (las pestañas abiertas, para volver a abrirlas igual): vive cifrada
+//! en el vault, sobrevive a bloquear y desbloquear, queda despues de leerla (si la app se cae,
+//! vuelve igual) y no sale en los exports.
 
 use ethereon_core::export::{self, Format};
 use ethereon_core::{Broker, Notifier};
@@ -13,7 +14,7 @@ impl Notifier for Quiet {
 const PW: &str = "tester-pass-123";
 
 #[tokio::test]
-async fn ui_session_once_and_not_exported() {
+async fn ui_session_kept_and_not_exported() {
     let dir = tempfile::tempdir().unwrap();
     let b = Broker::new(dir.path().to_path_buf(), std::sync::Arc::new(Quiet));
     b.create(PW).unwrap();
@@ -32,7 +33,7 @@ async fn ui_session_once_and_not_exported() {
     b.read(|d| export::write(d, Format::Json, &out)).unwrap().unwrap();
     assert!(!std::fs::read_to_string(&out).unwrap().contains("ui_session"));
 
-    let got = b.take_ui_session().unwrap().expect("la sesion guardada");
+    let got = b.ui_session().unwrap().expect("la sesion guardada");
     assert_eq!(got[0]["tabs"][0]["replay"], screen);
-    assert!(b.take_ui_session().unwrap().is_none(), "se entrega una sola vez");
+    assert_eq!(b.ui_session().unwrap(), Some(got), "leerla no la borra");
 }

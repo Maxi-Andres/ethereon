@@ -62,7 +62,8 @@ export function watchCwd(t: Terminal, me: () => TermTab) {
 }
 
 function rename(m: TermTab, name: string) {
-  if (!m.local || m.title === name) return;
+  // Con nombre propio (de la persona o del agente) la carpeta no lo cambia.
+  if (!m.local || m.named || m.title === name) return;
   m.title = name;
   // En un mosaico la pestaña lleva el nombre de su primer panel.
   const parent = app.terms.find((t) => t.layout && t.members?.[0]?.key === m.key);

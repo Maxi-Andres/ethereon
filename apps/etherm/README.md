@@ -484,7 +484,7 @@ Ethereon → Etherm (stdin):
 
 | op | fields | |
 |---|---|---|
-| `open` | `id`, `shell` (powershell, cmd, wsl, gitbash; pwsh / null = Etherm's default profile; or any Etherm profile id), `cwd` (or null), `rect`, `visible` (default true), `focus` (default false), `parent` (HWND as a number; default the `--embed` one) | new pane |
+| `open` | `id`, `shell` (powershell, cmd, wsl, gitbash; pwsh / null = Etherm's default profile; or any Etherm profile id), `cwd` (or null), `rect`, `visible` (default true), `focus` (default false), `parent` (HWND as a number; default the `--embed` one), `env` (extra environment variables for the shell, an object; Ethereon passes `ETHEREON_TERMINAL`) | new pane |
 | `bounds` | `id`, `rect` | move / resize (several in one batch: only the last counts) |
 | `visible` | `id`, `visible` | show / hide (hidden panes keep reading but do not draw) |
 | `holes` | `id`, `rects` (parent client coordinates) | cut those rects out of the pane with `SetWindowRgn` so Ethereon's overlays show; `[]` = whole pane |
@@ -497,7 +497,8 @@ Ethereon → Etherm (stdin):
 | `quit` | | close everything and exit (stdin EOF too) |
 
 Etherm → Ethereon (stdout): `hello {version}`, `ready {id, hwnd}` (pane created and drawn once,
-also after `reparent`), `title {id, title}` (OSC 0/2, only when it changes), `cwd {id, path}`
+also after `reparent`), `shell {id, pid}` (the pane's shell process started: Ethereon asks before
+closing a pane with something running in it), `title {id, title}` (OSC 0/2, only when it changes), `cwd {id, path}`
 (OSC 7 / 9;9), `focus {id}` (the pane got focus by a click or Windows restoring it; not after a
 `focus` op), `key {id, chord}`, `bell {id}`, `exit {id, code}` (signed, like `%errorlevel%`; the
 pane stays with a message until `close`), `error {id?, message}`.

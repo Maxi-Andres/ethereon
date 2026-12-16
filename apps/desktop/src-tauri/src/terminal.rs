@@ -329,6 +329,7 @@ pub fn term_open_local(
     cols: u32,
     rows: u32,
     cwd: Option<String>,
+    terminal: Option<String>,
     on_event: Events,
 ) -> Result<u32, Error> {
     let shell_id = shell.clone();
@@ -344,6 +345,9 @@ pub fn term_open_local(
     });
     if let Some(dir) = start {
         cmd.cwd(dir);
+    }
+    if let Some(tag) = terminal_tag(terminal) {
+        cmd.env(TERMINAL_VAR, tag);
     }
     // portable-pty arma el PATH leyendo el registro, pero no expande entradas como
     // %USERPROFILE%\AppData\Local\Microsoft\WindowsApps: sin esto no aparecen oh-my-posh,
@@ -596,6 +600,15 @@ pub async fn term_resize(s: State<'_, AppState>, id: u32, cols: u32, rows: u32) 
     }
 }
 
+/// La variable con la que una shell local sabe en que pestaña de Ethereon esta: el agente se la
+/// pasa a `name_terminal` (MCP) para ponerle nombre. No es un secreto: solo identifica la pestaña.
+pub const TERMINAL_VAR: &str = "ETHEREON_TERMINAL";
+
+/// La etiqueta de la interfaz, si tiene forma de etiqueta (letras, numeros y guiones).
+pub fn terminal_tag(tag: Option<String>) -> Option<String> {
+    tag.filter(|t| !t.is_empty() && t.len() <= 64 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+}
+
 /// Lo que corre dentro de las shells locales `ids` (no la shell misma), por ejemplo `claude`
 /// o `node`: la interfaz pregunta antes de cerrar una pestaña con algo andando, porque cerrarla
 /// lo mata. Las sesiones SSH y serie no cuentan: no se sabe que corre del otro lado.
@@ -613,10 +626,34 @@ pub fn term_busy(s: State<'_, AppState>, ids: Vec<u32>) -> Vec<String> {
     running_in(&shells)
 }
 
+/// Lo que corre en todas las shells locales abiertas, de Ethereon y de los paneles de Etherm,
+/// en cualquier ventana: salir de la app o actualizarla las corta a todas.
+pub fn busy_everywhere(app: &tauri::AppHandle) -> Vec<String> {
+    use tauri::Manager;
+    let mut shells: Vec<u32> = {
+        let s = app.state::<AppState>();
+        let map = s.terms.map.lock().unwrap();
+        map.values()
+            .filter_map(|e| match &e.session {
+                Session::Local(l) => l.lock().unwrap().child.process_id(),
+                _ => None,
+            })
+            .collect()
+    };
+    shells.extend(app.state::<crate::etherm::Embeds>().shell_pids(None));
+    running_in(&shells)
+}
+
+/// Como `term_busy`, pero de todas (antes de salir o de actualizar).
+#[tauri::command]
+pub fn busy_all(app: tauri::AppHandle) -> Vec<String> {
+    busy_everywhere(&app)
+}
+
 /// Los procesos hijos directos de esas shells, por nombre y sin repetir. Se saltean los de la
 /// consola (conhost, OpenConsole), que no son de la persona.
 #[cfg(windows)]
-fn running_in(shells: &[u32]) -> Vec<String> {
+pub(crate) fn running_in(shells: &[u32]) -> Vec<String> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
@@ -649,7 +686,7 @@ fn running_in(shells: &[u32]) -> Vec<String> {
 }
 
 #[cfg(not(windows))]
-fn running_in(_: &[u32]) -> Vec<String> {
+pub(crate) fn running_in(_: &[u32]) -> Vec<String> {
     Vec::new()
 }
 

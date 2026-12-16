@@ -74,6 +74,32 @@ pub struct Pending {
     ready: Option<(Update, Vec<u8>)>,
     /// Lo que va contando cada ventana mientras se guarda la sesion.
     parts: Vec<serde_json::Value>,
+    /// Lo que tenia la ventana principal al cerrarse con el vault bloqueado (no hay donde
+    /// guardarlo): vale mientras la app siga abierta, hasta que la ventana vuelva.
+    kept: Option<serde_json::Value>,
+    /// Lo ultimo que se escribio en el vault: si no cambio nada, no se vuelve a escribir.
+    last: Option<serde_json::Value>,
+}
+
+/// Uno a la vez: dos guardados juntos (el de cada minuto y el de salir) se robarian las partes.
+static SAVING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Cada cuanto se guarda lo que hay abierto, por si la app se cae o se apaga la PC sin salir.
+const AUTOSAVE_EVERY: Duration = Duration::from_secs(60);
+
+/// Guarda la sesion cada `AUTOSAVE_EVERY` mientras la app este abierta (ver `save_session`).
+pub fn autosave(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(AUTOSAVE_EVERY).await;
+            save_session(&app).await;
+        }
+    });
+}
+
+/// La parte de la ventana principal en una sesion guardada (`[{label, view, tabs, box}]`).
+fn main_part(v: &serde_json::Value) -> Option<serde_json::Value> {
+    v.as_array()?.iter().find(|p| p.get("label").and_then(|l| l.as_str()) == Some("main")).cloned()
 }
 
 /// Como estaba la app antes de actualizarse, para dejarla igual al volver.
@@ -221,9 +247,11 @@ fn is_idle(app: &AppHandle) -> bool {
 /// Cuanto se espera a que las ventanas cuenten que tienen abierto.
 const SESSION_WAIT: Duration = Duration::from_secs(2);
 
-/// Le pide a cada ventana su parte de la sesion y la guarda en el vault. Con el vault
-/// bloqueado no hay donde guardarla (ni terminales que valga la pena volver a abrir).
-async fn save_session(app: &AppHandle) {
+/// Le pide a cada ventana su parte de la sesion y la guarda en el vault (cada minuto, antes de
+/// actualizar y al salir), si cambio algo. Con el vault bloqueado no hay donde guardarla. Si la
+/// ventana principal estaba cerrada, queda lo que tenia al cerrarse (`session_keep`).
+pub(crate) async fn save_session(app: &AppHandle) {
+    let _one = SAVING.lock().await;
     let state = app.state::<AppState>();
     let windows = app.webview_windows().len();
     if windows == 0 || !state.broker.is_unlocked() {
@@ -235,13 +263,41 @@ async fn save_session(app: &AppHandle) {
     while start.elapsed() < SESSION_WAIT && state.update.lock().unwrap().parts.len() < windows {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let parts = std::mem::take(&mut state.update.lock().unwrap().parts);
+    let mut parts = std::mem::take(&mut state.update.lock().unwrap().parts);
+    if main_part(&serde_json::Value::Array(parts.clone())).is_none() {
+        let kept = state.update.lock().unwrap().kept.take();
+        let saved = state.broker.ui_session().ok().flatten().as_ref().and_then(main_part);
+        if let Some(m) = kept.or(saved) {
+            parts.insert(0, m);
+        }
+    }
     if parts.is_empty() {
         return;
     }
-    if let Err(e) = state.broker.set_ui_session(serde_json::Value::Array(parts)) {
-        log::warn!("no se pudo guardar la sesion antes de actualizar: {e}");
+    let v = serde_json::Value::Array(parts);
+    if state.update.lock().unwrap().last.as_ref() == Some(&v) {
+        return;
     }
+    match state.broker.set_ui_session(v.clone()) {
+        Ok(()) => state.update.lock().unwrap().last = Some(v),
+        Err(e) => log::warn!("no se pudo guardar la sesion: {e}"),
+    }
+}
+
+/// La ventana principal se cierra (a la bandeja): guarda sus pestañas para abrirlas igual
+/// cuando vuelva, aunque sea despues de salir de la app.
+#[tauri::command]
+pub fn session_keep(state: tauri::State<'_, AppState>, part: serde_json::Value) -> Result<(), ethereon_core::Error> {
+    if !state.broker.is_unlocked() {
+        state.update.lock().unwrap().kept = Some(part);
+        return Ok(());
+    }
+    let v = serde_json::Value::Array(vec![part]);
+    state.broker.set_ui_session(v.clone())?;
+    let mut u = state.update.lock().unwrap();
+    u.kept = None;
+    u.last = Some(v);
+    Ok(())
 }
 
 /// Una ventana cuenta que tiene abierto (respuesta al evento "session-save").
@@ -250,10 +306,15 @@ pub fn session_part(state: tauri::State<'_, AppState>, part: serde_json::Value) 
     state.update.lock().unwrap().parts.push(part);
 }
 
-/// La sesion de antes de actualizar, una sola vez.
+/// La sesion guardada, para volver a abrirla. Queda en el vault (si la app se cae enseguida,
+/// vuelve igual); la interfaz la abre solo si no tiene nada abierto.
 #[tauri::command]
 pub fn session_take(state: tauri::State<'_, AppState>) -> Result<Option<serde_json::Value>, ethereon_core::Error> {
-    state.broker.take_ui_session()
+    // Lo de la ventana principal cerrada con el vault bloqueado es mas nuevo que lo del vault.
+    if let Some(m) = state.update.lock().unwrap().kept.take() {
+        return Ok(Some(serde_json::Value::Array(vec![m])));
+    }
+    state.broker.ui_session()
 }
 
 /// Instala lo que se bajo. No vuelve: el instalador cierra la app y la vuelve a abrir.

@@ -2,7 +2,7 @@
   import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
   import { open, save } from "@tauri-apps/plugin-dialog";
   import { api, errText, type ExportFormat, type OpenIn, type Settings, type SettingsFile } from "../lib/api";
-  import { app, attempt, toast } from "../lib/state.svelte";
+  import { app, attempt, installUpdate, toast } from "../lib/state.svelte";
   import KeyBinds from "../components/KeyBinds.svelte";
   import { comboOf, matches, prefs, prefsExport, prefsImport, pretty } from "../lib/prefs.svelte";
   import Select from "../components/Select.svelte";
@@ -681,7 +681,7 @@
       <div class="row">
         <span class="grow">Ethereon {version}</span>
         {#if app.update?.status === "ready"}
-          <button class="btn primary" onclick={() => api.updateNow()}>Install {app.update.version} now</button>
+          <button class="btn primary" onclick={() => installUpdate()}>Install {app.update.version} now</button>
         {:else}
           <button class="btn" onclick={checkUpdate} disabled={checking || !!app.update}>
             {checking ? "Checking..." : app.update ? `Downloading ${app.update.version}...` : "Check for updates"}

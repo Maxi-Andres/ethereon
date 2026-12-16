@@ -5,7 +5,7 @@
   // mudarse a otra pestaña, panel o ventana sigue la misma shell.
   import { onDestroy, onMount, untrack } from "svelte";
   import { api, errText, type EthermEvent } from "../lib/api";
-  import { app, closeMember, closeTab, leaving, toast, type TermTab } from "../lib/state.svelte";
+  import { app, closeMember, closeTab, leaving, tagOf, toast, type TermTab } from "../lib/state.svelte";
   import { closeLeaf } from "../lib/tiles.svelte";
   import { cwdWatcher } from "../lib/cwd";
   import { claim, close, forget, hereAlready, rectOf, release, windowActive } from "../lib/etherm.svelte";
@@ -136,7 +136,7 @@
     try {
       const shell = m.local && m.local !== "default" ? m.local : null;
       const focus = active && (await windowActive());
-      const nid = await api.ethermPaneOpen(shell, m.cwd ?? null, rect, visible, focus);
+      const nid = await api.ethermPaneOpen(shell, m.cwd ?? null, rect, visible, focus, tagOf(me()));
       if (gone) return close(nid);
       id = nid;
       me().eid = nid;

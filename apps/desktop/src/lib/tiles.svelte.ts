@@ -121,6 +121,8 @@ function tile(t: TermTab) {
     engine: t.engine,
     eid: t.eid,
     title: t.title,
+    named: t.named,
+    tag: t.tag,
     alive: t.alive,
     sid: t.sid,
     connecting: t.connecting,
@@ -138,7 +140,7 @@ function tile(t: TermTab) {
 /** Un panel nuevo que se queda con la terminal de `m` (la misma, viva). Si `m` no tiene
  *  terminal en esta ventana, retoma su sesion desde el backend. */
 async function successor(m: TermTab): Promise<TermTab> {
-  const next: TermTab = { key: newKey(), host: m.host, local: m.local, cwd: m.cwd, engine: m.engine, eid: m.eid, title: m.title, alive: m.alive, sid: m.sid, highlight: m.highlight };
+  const next: TermTab = { key: newKey(), host: m.host, local: m.local, cwd: m.cwd, engine: m.engine, eid: m.eid, title: m.title, named: m.named, tag: m.tag, alive: m.alive, sid: m.sid, highlight: m.highlight };
   m.moving = true;
   // Las aprobaciones no tienen sesion: alcanza con un panel nuevo.
   if (m.approvals) return { ...next, approvals: true, sid: undefined, alive: true };
@@ -273,6 +275,8 @@ function untile(t: TermTab, m: TermTab) {
   t.engine = m.engine;
   t.eid = m.eid;
   t.title = m.title;
+  t.named = m.named;
+  t.tag = m.tag;
   t.alive = m.alive;
   t.sid = m.sid;
   t.connecting = m.connecting;
@@ -370,7 +374,7 @@ async function toGroup(t: TermTab) {
   t.activeMember = first.key;
   t.title = freeTitle("Group");
   t.host = t.title;
-  for (const k of ["local", "cwd", "sid", "error", "failedAt", "connecting", "adopt", "attach", "size", "highlight"] as const) t[k] = undefined;
+  for (const k of ["local", "cwd", "sid", "error", "failedAt", "connecting", "adopt", "attach", "size", "highlight", "named", "tag"] as const) t[k] = undefined;
   t.alive = true;
 }
 

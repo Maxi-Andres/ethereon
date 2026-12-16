@@ -33,9 +33,12 @@ use crate::transfer::{self, Direction, DownloadResult, FileRequest, UploadResult
 use crate::{diag, files, remote, vault, Error, Result};
 
 /// Como avisa el broker a quien lo aloja (la app de escritorio o el servidor).
+/// Lo mas largo que puede ser el nombre que el agente le pone a su terminal.
+pub const TERMINAL_NAME_MAX: usize = 40;
+
 pub trait Notifier: Send + Sync {
     /// Evento para la interfaz: "vault", "approvals", "inspect_windows", "alerts", "activity",
-    /// "data", "connlog".
+    /// "data", "connlog", "terminal_name".
     fn event(&self, name: &str, payload: serde_json::Value);
     /// Notificacion del sistema (escritorio). Tocarla trae la app adelante mostrando `view`
     /// ("approvals") o lo que hubiera ("": los avisos se ven en cualquier vista). Sin tocarla
@@ -420,20 +423,23 @@ impl Broker {
         self.open.lock().unwrap().is_some()
     }
 
-    /// Guarda como estaba la interfaz (antes de actualizar). Solo para la interfaz.
+    /// Guarda como estaba la interfaz (cada minuto, al cerrar la ventana principal, al salir y
+    /// antes de actualizar). Solo para la interfaz. En silencio, a diferencia de `write`: no es
+    /// un cambio de la persona, asi que no posterga el autobloqueo ni hace que la interfaz
+    /// vuelva a pedir todo.
     pub fn set_ui_session(&self, v: serde_json::Value) -> Result<()> {
-        self.write(|d| {
-            d.ui_session = Some(v);
-            Ok(())
-        })
+        let mut g = self.open.lock().unwrap();
+        let o = g.as_mut().ok_or(Error::Locked)?;
+        let mut data = o.data.clone();
+        data.ui_session = Some(v);
+        o.vault.save(&self.vault_path(), &data)?;
+        o.data = data;
+        Ok(())
     }
 
-    /// Lo que guardo la interfaz antes de actualizar, una sola vez (despues se borra).
-    pub fn take_ui_session(&self) -> Result<Option<serde_json::Value>> {
-        if self.read(|d| d.ui_session.is_none())? {
-            return Ok(None);
-        }
-        self.write(|d| Ok(d.ui_session.take()))
+    /// Lo ultimo que guardo la interfaz (queda: si la app se cae, se vuelve a abrir igual).
+    pub fn ui_session(&self) -> Result<Option<serde_json::Value>> {
+        self.read(|d| d.ui_session.clone())
     }
 
     pub fn create(&self, password: &str) -> Result<()> {
@@ -705,6 +711,26 @@ impl Broker {
     /// `intent.rs`), y no lleva sudo.
     fn inspects(h: &Host, command: &str, sudo: bool, pol: &Policy, deny: &[String]) -> bool {
         !sudo && Self::evaluate(h, command, &Policy { mode: Mode::Inspect, ..pol.clone() }, deny) == Verdict::Allow
+    }
+
+    /// El agente le pone nombre a la terminal de Ethereon donde corre (`terminal`: la etiqueta
+    /// que Ethereon le pasa a cada shell local en `ETHEREON_TERMINAL`), para que la persona
+    /// sepa cual es cual. Solo cambia el nombre de esa pestaña; no lee nada.
+    pub fn agent_name_terminal(&self, _ctx: &AgentCtx, terminal: &str, name: &str) -> Result<String> {
+        self.check_agent()?;
+        let terminal = terminal.trim();
+        if terminal.is_empty() || terminal.len() > 64 || !terminal.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            return Err(Error::Invalid(
+                "`terminal` must be the value of the ETHEREON_TERMINAL environment variable; without it you are not in an Ethereon terminal".into(),
+            ));
+        }
+        let name: String = name.chars().filter(|c| !c.is_control()).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+        if name.is_empty() {
+            return Err(Error::Invalid("`name` is empty".into()));
+        }
+        let name: String = name.chars().take(TERMINAL_NAME_MAX).collect();
+        self.notifier.event("terminal_name", serde_json::json!({ "terminal": terminal, "name": name }));
+        Ok(name)
     }
 
     pub fn agent_list_hosts(&self, ctx: &AgentCtx) -> Result<Vec<AgentHostView>> {
@@ -2184,6 +2210,41 @@ mod tests {
     impl Notifier for Quiet {
         fn event(&self, _: &str, _: serde_json::Value) {}
         fn notify(&self, _: &str, _: &str, _: &str) {}
+    }
+
+    /// Anota los eventos para la interfaz.
+    #[derive(Default)]
+    struct Events(std::sync::Mutex<Vec<(String, serde_json::Value)>>);
+    impl Notifier for Events {
+        fn event(&self, name: &str, payload: serde_json::Value) {
+            self.0.lock().unwrap().push((name.into(), payload));
+        }
+        fn notify(&self, _: &str, _: &str, _: &str) {}
+    }
+
+    /// El agente nombra su terminal: la interfaz recibe la etiqueta y el nombre limpio (sin
+    /// saltos de linea ni espacios de mas, y corto); una etiqueta rara o un nombre vacio se
+    /// rechazan.
+    #[test]
+    fn agent_names_its_terminal() {
+        let dir = tempfile::tempdir().unwrap();
+        let ev = Arc::new(Events::default());
+        let b = Broker::new(dir.path().to_path_buf(), ev.clone());
+        b.create("tester-pass-123").unwrap();
+        b.set_agent_enabled(true).unwrap();
+        let (_, token) = b.create_device("pc", None, vec![]).unwrap();
+        let ctx = b.authenticate(&token, "127.0.0.1", "s1").unwrap();
+
+        let got = b.agent_name_terminal(&ctx, "a1b2c3d4e5f6", "  Fix\n  login   bug ").unwrap();
+        assert_eq!(got, "Fix login bug");
+        let long = "x".repeat(100);
+        assert_eq!(b.agent_name_terminal(&ctx, "a1b2c3d4e5f6", &long).unwrap().len(), TERMINAL_NAME_MAX);
+        let sent: Vec<_> = ev.0.lock().unwrap().iter().filter(|(n, _)| n == "terminal_name").map(|(_, p)| p.clone()).collect();
+        assert_eq!(sent[0], serde_json::json!({ "terminal": "a1b2c3d4e5f6", "name": "Fix login bug" }));
+
+        assert!(b.agent_name_terminal(&ctx, "", "x").is_err());
+        assert!(b.agent_name_terminal(&ctx, "$ETHEREON_TERMINAL", "x").is_err());
+        assert!(b.agent_name_terminal(&ctx, "a1b2c3d4e5f6", " \t ").is_err());
     }
 
     /// Un switch por consola serial, con login y `enable`: el agente corre un comando de solo

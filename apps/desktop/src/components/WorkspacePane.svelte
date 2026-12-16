@@ -6,6 +6,7 @@
   // de arriba a la izquierda la colapsa, como en Warp: queda una tira con el icono de cada una.
   import { LoaderCircle, PanelLeftClose, PanelLeftOpen, Pencil, SquareArrowOutUpRight, SquareTerminal, X } from "@lucide/svelte";
   import TermPane from "./TermPane.svelte";
+  import EthermPane from "./EthermPane.svelte";
   import ConnState from "./ConnState.svelte";
   import { closeMember, type TermTab } from "../lib/state.svelte";
   import { popMember } from "../lib/tiles.svelte";
@@ -231,7 +232,11 @@
   <div class="panes">
     {#each members as m (m.key)}
       <div class="member" class:shown={m.key === tab.activeMember} style={tabStyle(m)}>
-        <TermPane tab={m} active={active && m.key === tab.activeMember} shown={active && m.key === tab.activeMember} />
+        {#if m.engine === "etherm"}
+          <EthermPane tab={m} active={active && m.key === tab.activeMember} shown={active && m.key === tab.activeMember} />
+        {:else}
+          <TermPane tab={m} active={active && m.key === tab.activeMember} shown={active && m.key === tab.activeMember} />
+        {/if}
         <div class="state">
           <ConnState {m} onretry={() => window.dispatchEvent(new CustomEvent("ethereon:refresh", { detail: m.key }))} />
         </div>

@@ -20,6 +20,7 @@
   import { tick } from "svelte";
   import { canGroup, drop, groupInto, mergeInto, newGroup, popMember, splittable, tileAt, ungroup } from "../lib/tiles.svelte";
   import { dbg, sw } from "../lib/debug.svelte";
+  import { overlay } from "../lib/overlay";
 
   let { locked = false }: { locked?: boolean } = $props();
 
@@ -371,7 +372,7 @@
    *  empezar uno nuevo (una terminal sola; un mosaico se suma a uno que ya existe). */
   const groupTargets = $derived(menuTab && !menuMember ? app.terms.filter((g) => g !== menuTab && g.members && !g.layout && canGroup(menuTab!, g)) : []);
   const canNewGroup = $derived(!!menuTab && !menuMember && !menuTab.members && !menuTab.sftp && !menuTab.approvals);
-  // "Open in Etherm" en el menu de una pestaña local, si Etherm esta.
+  // "Open in an Etherm tab" en el menu de una pestaña local de Ethereon, si Etherm esta.
   let etherm = $state(false);
   hasEtherm().then((v) => (etherm = v));
   function toggle(field: "locked" | "collapsed") {
@@ -469,11 +470,11 @@
   <div class="drag" data-tauri-drag-region bind:clientWidth={dragW}></div>
 
   {#if drop.ghost}
-    <div class="ghost" style="left:{drop.ghost.x + 14}px;top:{drop.ghost.y + 10}px">{drop.ghost.text}</div>
+    <div class="ghost" style="left:{drop.ghost.x + 14}px;top:{drop.ghost.y + 10}px" use:overlay>{drop.ghost.text}</div>
   {/if}
 
   {#if menu}
-    <div class="tabmenu card" style="left: {menu.x}px{menu.y != null ? `; top: ${menu.y}px` : ''}" role="menu">
+    <div class="tabmenu card" style="left: {menu.x}px{menu.y != null ? `; top: ${menu.y}px` : ''}" role="menu" use:overlay>
       {#if menuMember}
         {@const solo = (menuTab?.members?.length ?? 0) < 2}
         <button role="menuitem" disabled={solo} onclick={() => {
@@ -520,7 +521,7 @@
         <button role="menuitem" onclick={() => toggle("locked")}>{menuTab?.locked ? "Unlock tab" : "Lock tab (can't be closed)"}</button>
         <button role="menuitem" onclick={() => toggle("collapsed")}>{menuTab?.collapsed ? "Expand tab" : "Collapse to icon"}</button>
       {/if}
-      {#if hlTab && !hlTab.sftp && !hlTab.approvals && !hlTab.layout && !hlTab.members}
+      {#if hlTab && !hlTab.sftp && !hlTab.approvals && !hlTab.layout && !hlTab.members && !hlTab.engine}
         {@const hlOn = highlightOf(hlTab)}
         {#if menuMember}<hr />{/if}
         <button
@@ -532,14 +533,14 @@
           }}>{hlOn ? "Turn off syntax highlighting" : "Turn on syntax highlighting"}</button
         >
       {/if}
-      {#if hlTab?.local && etherm}
+      {#if hlTab?.local && !hlTab.engine && !hlTab.members && etherm}
         <button
           role="menuitem"
           onclick={() => {
             const t = hlTab;
             menu = null;
             if (t) openEtherm(t.local, t.cwd);
-          }}>Open in Etherm</button
+          }}>Open in an Etherm tab</button
         >
       {/if}
       {#if menuGroup}

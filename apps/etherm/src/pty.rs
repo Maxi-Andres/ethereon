@@ -1,6 +1,11 @@
 //! La shell en una ConPTY. Usa el `conpty.dll` + `OpenConsole.exe` de Windows Terminal que van
 //! al lado de `etherm.exe` (los copia build.rs): el ConPTY de Windows descarta Sixel.
 //!
+//! Perfiles (`[profile.<id>]` en etherm.toml, plan M10): los de siempre (pwsh, powershell, bash, wsl,
+//! cmd) y los del usuario, cada uno con su linea de comandos (`ssh lab`, `wsl -d Ubuntu --cd ~`),
+//! carpeta y variables. Las opciones que pisa un perfil (su esquema, su fuente) las aplica
+//! `config::effective`.
+//!
 //! La consola se abre en otro hilo (`spawn` vuelve enseguida). Despues, tres hilos: el lector (bytes de la shell -> emulacion, y avisa a la ventana), el escritor
 //! (teclas y respuestas -> shell, asi la ventana nunca se traba si la shell no lee) y el que espera
 //! que la shell termine.
@@ -15,12 +20,179 @@ use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize}
 
 use crate::emu::Emu;
 
-#[derive(Clone)]
+#[derive(Clone, Debug, Default)]
 pub struct Shell {
     pub program: PathBuf,
     pub args: Vec<String>,
     /// Nombre corto para el titulo (pwsh, bash, wsl, cmd).
     pub name: String,
+    /// El perfil de donde salio (`pwsh`, `lab`...): sus opciones pisan la config en sus pestañas.
+    pub profile: String,
+    /// Variables de entorno del perfil.
+    pub env: Vec<(String, String)>,
+    /// La carpeta del perfil, si tiene (la de la pestaña de al lado gana).
+    pub cwd: Option<PathBuf>,
+    /// `[startup] load_time`: desde cuando se cuenta (ms desde 1970), ver `timed`.
+    pub load_from: Option<u64>,
+}
+
+/// Lo que corre PowerShell despues del perfil, antes del primer prompt, con `[startup] load_time`:
+/// cuanto tardaron PowerShell y el perfil (desde que arranco el proceso) y el total (desde
+/// `ETHERM_T0`: cuando arranco Etherm o se pidio la pestaña). Sin comillas dobles (va en la linea
+/// de comandos) y en un bloque propio (sus variables no quedan en la sesion).
+pub const LOAD_TIME: &str = "& { $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); \
+$took = [long]([DateTime]::Now - [Diagnostics.Process]::GetCurrentProcess().StartTime).TotalMilliseconds; \
+$m = 'Loading PowerShell and profiles took ' + $took + 'ms'; \
+if ($env:ETHERM_T0) { $m += ' (' + ($now - [long]$env:ETHERM_T0) + 'ms in total)' }; \
+Remove-Item Env:ETHERM_T0 -ErrorAction Ignore; \
+Write-Host ($m + '.') -ForegroundColor DarkGray }";
+
+/// Con `[startup] load_time`: la pestaña de PowerShell escribe cuanto tardo en arrancar, contando
+/// desde `since` (`LOAD_TIME`). Una linea de comandos propia que ya corre algo (`-Command`, `-File`)
+/// no se toca.
+pub fn timed(shell: &mut Shell, since: std::time::SystemTime) {
+    let runs = shell.args.iter().any(|a| {
+        let a = a.to_ascii_lowercase();
+        let a = a.trim_start_matches(['-', '/']);
+        ["c", "command", "f", "file", "e", "ec", "encodedcommand", "noexit"].contains(&a)
+    });
+    if crate::splash::is_powershell(&shell.name) && !runs {
+        shell.load_from = since.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_millis() as u64);
+    }
+}
+
+/// Cuando arranco este proceso (para contar desde ahi en la primera pestaña).
+pub fn process_start() -> std::time::SystemTime {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+    let (mut c, mut x, mut k, mut u) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+    if unsafe { GetProcessTimes(GetCurrentProcess(), &mut c, &mut x, &mut k, &mut u) }.is_err() {
+        return std::time::SystemTime::now();
+    }
+    // 100 ns desde 1601.
+    let t = ((c.dwHighDateTime as u64) << 32) | c.dwLowDateTime as u64;
+    let unix_100ns = t.saturating_sub(116_444_736_000_000_000);
+    std::time::UNIX_EPOCH + std::time::Duration::from_nanos(unix_100ns * 100)
+}
+
+/// Los perfiles que estan siempre: id y nombre en el menu.
+pub const BUILTIN: [(&str, &str); 5] = [("pwsh", "PowerShell"), ("powershell", "Windows PowerShell"), ("bash", "Git Bash"), ("wsl", "WSL"), ("cmd", "Command Prompt")];
+
+/// Un perfil, ya leido de la config.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Profile {
+    pub id: String,
+    pub name: String,
+    /// Linea de comandos; vacia en los de siempre sin cambiar.
+    pub command: String,
+    pub cwd: String,
+    pub env: Vec<(String, String)>,
+    pub builtin: bool,
+}
+
+/// Los perfiles: los de siempre (con lo que el usuario les cambio) y los suyos, en el orden del
+/// archivo. `hidden = true` saca uno del menu.
+pub fn profiles(cfg: &crate::config::Config) -> Vec<Profile> {
+    use crate::config::Value;
+    let defs = &cfg.profile_defs.profile;
+    let read = |id: &str, name: &str, builtin: bool| -> Option<Profile> {
+        let t = defs.get(id);
+        let s = |k: &str| t.and_then(|t| t.get(k)).and_then(|v| v.as_str()).map(str::to_string);
+        if t.and_then(|t| t.get("hidden")) == Some(&Value::Bool(true)) {
+            return None;
+        }
+        let env = t.and_then(|t| t.get("env")).map(|e| e.entries().iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect()).unwrap_or_default();
+        Some(Profile { id: id.to_string(), name: s("name").unwrap_or_else(|| name.to_string()), command: s("command").unwrap_or_default(), cwd: s("cwd").unwrap_or_default(), env, builtin })
+    };
+    let mut out: Vec<Profile> = BUILTIN.iter().filter_map(|(id, name)| read(id, name, true)).collect();
+    for (id, _) in defs.entries() {
+        if BUILTIN.iter().all(|(b, _)| b != id) {
+            out.extend(read(id, id, false));
+        }
+    }
+    out
+}
+
+/// Parte una linea de comandos como Windows (`CommandLineToArgvW`): comillas y barras antes de
+/// comillas.
+pub fn split_command(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let (mut quoted, mut any) = (false, false);
+    let chars: Vec<char> = line.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\\' {
+            let mut n = 0;
+            while i < chars.len() && chars[i] == '\\' {
+                n += 1;
+                i += 1;
+            }
+            if i < chars.len() && chars[i] == '"' {
+                cur.extend(std::iter::repeat_n('\\', n / 2));
+                if n % 2 == 1 {
+                    cur.push('"');
+                    i += 1;
+                }
+            } else {
+                cur.extend(std::iter::repeat_n('\\', n));
+            }
+            any = true;
+            continue;
+        }
+        if c == '"' {
+            quoted = !quoted;
+            any = true;
+        } else if c.is_whitespace() && !quoted {
+            if any {
+                out.push(std::mem::take(&mut cur));
+                any = false;
+            }
+        } else {
+            cur.push(c);
+            any = true;
+        }
+        i += 1;
+    }
+    if any {
+        out.push(cur);
+    }
+    out
+}
+
+/// `~` y `%VARIABLE%` en una ruta de la config.
+pub fn expand(path: &str) -> PathBuf {
+    let mut s = path.trim().to_string();
+    if s == "~" || s.starts_with("~/") || s.starts_with("~\\") {
+        if let Some(h) = env_path("USERPROFILE") {
+            s = format!("{}{}", h.display(), &s[1..]);
+        }
+    }
+    while let Some(a) = s.find('%') {
+        let Some(b) = s[a + 1..].find('%').map(|b| b + a + 1) else { break };
+        let val = std::env::var(&s[a + 1..b]).unwrap_or_default();
+        s.replace_range(a..=b, &val);
+    }
+    PathBuf::from(s)
+}
+
+/// La shell de un perfil. Uno de los de siempre sin linea de comandos propia es lo mismo que
+/// `etherm <id>`.
+pub fn for_profile(cfg: &crate::config::Config, id: &str) -> Result<Shell, String> {
+    let all = profiles(cfg);
+    let p = all.iter().find(|p| p.id == id).ok_or_else(|| format!("Unknown profile: {id}."))?;
+    let mut shell = if p.command.trim().is_empty() {
+        resolve(&[p.id.clone()])?
+    } else {
+        let mut parts = split_command(&p.command);
+        parts.insert(0, "--".into());
+        resolve(&parts)?
+    };
+    shell.profile = p.id.clone();
+    shell.env = p.env.clone();
+    shell.cwd = (!p.cwd.trim().is_empty()).then(|| expand(&p.cwd));
+    Ok(shell)
 }
 
 fn which(exe: &str) -> Option<PathBuf> {
@@ -37,7 +209,8 @@ pub fn resolve(args: &[String]) -> Result<Shell, String> {
     let sys = env_path("SystemRoot").unwrap_or_else(|| PathBuf::from(r"C:\Windows")).join("System32");
     let winps = sys.join(r"WindowsPowerShell\v1.0\powershell.exe");
     let first = args.first().map(|s| s.to_ascii_lowercase());
-    let shell = |p: PathBuf, a: &[&str], n: &str| Shell { program: p, args: a.iter().map(|s| s.to_string()).collect(), name: n.into() };
+    let id = first.clone().filter(|f| f != "--").unwrap_or_else(|| "pwsh".into());
+    let shell = |p: PathBuf, a: &[&str], n: &str| Shell { program: p, args: a.iter().map(|s| s.to_string()).collect(), name: n.into(), profile: id.clone(), ..Default::default() };
     Ok(match first.as_deref() {
         None | Some("pwsh") => match which("pwsh.exe") {
             Some(p) => shell(p, &["-NoLogo"], "pwsh"),
@@ -57,7 +230,7 @@ pub fn resolve(args: &[String]) -> Result<Shell, String> {
             let prog = args.get(1).ok_or("Nothing to run after --.")?;
             let p = PathBuf::from(prog);
             let p = if p.is_file() { p } else { which(prog).or_else(|| which(&format!("{prog}.exe"))).unwrap_or(p) };
-            Shell { name: p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), program: p, args: args[2..].to_vec() }
+            Shell { name: p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), program: p, args: args[2..].to_vec(), ..Default::default() }
         }
         Some(other) => return Err(format!("Unknown shell: {other}. Use pwsh, powershell, bash, wsl, cmd or -- <program>.")),
     })
@@ -178,6 +351,10 @@ fn open(shell: &Shell, cwd: Option<&Path>, inner: &Inner, emu: Arc<Mutex<Emu>>, 
     let pair = native_pty_system().openpty(size).map_err(|e| format!("Could not create the console: {e}"))?;
     let mut cmd = CommandBuilder::new(&shell.program);
     cmd.args(&shell.args);
+    if let Some(t0) = shell.load_from {
+        cmd.args(["-NoExit", "-Command", LOAD_TIME]);
+        cmd.env("ETHERM_T0", t0.to_string());
+    }
     let home = env_path("USERPROFILE");
     if let Some(dir) = cwd.map(Path::to_path_buf).filter(|d| d.is_dir()).or(home) {
         cmd.cwd(dir);
@@ -191,6 +368,9 @@ fn open(shell: &Shell, cwd: Option<&Path>, inner: &Inner, emu: Arc<Mutex<Emu>>, 
     cmd.env_remove("WT_PROFILE_ID");
     if shell.name == "bash" {
         cmd.env("TERM", "xterm-256color");
+    }
+    for (k, v) in &shell.env {
+        cmd.env(k, v);
     }
     crate::trace::mark("conpty-created");
     let child = pair.slave.spawn_command(cmd).map_err(|e| format!("Could not start {}: {e}", shell.program.display()))?;
@@ -325,6 +505,56 @@ fn wait_pid(pid: u32) -> Option<u32> {
         let ok = GetExitCodeProcess(h, &mut code).is_ok();
         let _ = CloseHandle(h);
         ok.then_some(code)
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    #[test]
+    fn splits_like_windows() {
+        assert_eq!(split_command(r#"wsl -d Ubuntu-24.04 --cd ~"#), ["wsl", "-d", "Ubuntu-24.04", "--cd", "~"]);
+        assert_eq!(split_command(r#""C:\Program Files\Git\bin\bash.exe" --login  -i"#), [r"C:\Program Files\Git\bin\bash.exe", "--login", "-i"]);
+        assert_eq!(split_command(r#"a "b c" "" d\"e"#), ["a", "b c", "", "d\"e"]);
+        assert_eq!(split_command(r#"x "C:\dir\\" y"#), ["x", r"C:\dir\", "y"]);
+        assert!(split_command("   ").is_empty());
+    }
+
+    #[test]
+    fn profiles_from_config() {
+        let (cfg, issues) = crate::config::file::parse("[profile.lab]\nname = \"Lab\"\ncommand = \"cmd /k echo lab\"\ncwd = \"~\"\nenv = { FOO = \"1\" }\n[profile.wsl]\nhidden = true\n[profile.cmd]\nname = \"Simbolo\"\n");
+        assert!(issues.is_empty(), "{issues:?}");
+        let p = profiles(&cfg);
+        let ids: Vec<&str> = p.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["pwsh", "powershell", "bash", "cmd", "lab"]);
+        assert_eq!(p[3].name, "Simbolo");
+        let s = for_profile(&cfg, "lab").unwrap();
+        assert_eq!((s.name.as_str(), s.profile.as_str(), s.args.clone()), ("cmd", "lab", vec!["/k".to_string(), "echo".into(), "lab".into()]));
+        assert_eq!(s.env, [("FOO".to_string(), "1".to_string())]);
+        assert_eq!(s.cwd, env_path("USERPROFILE"));
+        let c = for_profile(&cfg, "cmd").unwrap();
+        assert_eq!((c.name.as_str(), c.profile.as_str()), ("cmd", "cmd"));
+        assert!(for_profile(&cfg, "nope").is_err());
+    }
+
+    /// `[startup] load_time`: solo PowerShell, y nunca una linea de comandos que ya corre algo.
+    #[test]
+    fn load_time_only_for_plain_powershell() {
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_millis(1_234_567);
+        let mut pw = resolve(&["powershell".to_string()]).unwrap();
+        timed(&mut pw, at);
+        assert_eq!(pw.load_from, Some(1_234_567));
+        let mut cmd = resolve(&["cmd".to_string()]).unwrap();
+        timed(&mut cmd, at);
+        assert_eq!(cmd.load_from, None);
+        for args in [&["-NoLogo", "-Command", "x"][..], &["-c", "x"], &["/File", "a.ps1"], &["-NoExit"]] {
+            let mut s = Shell { name: "pwsh".into(), args: args.iter().map(|a| a.to_string()).collect(), ..Default::default() };
+            timed(&mut s, at);
+            assert_eq!(s.load_from, None, "{args:?}");
+        }
+        let start = process_start();
+        assert!(start <= std::time::SystemTime::now() && start > std::time::SystemTime::now() - std::time::Duration::from_secs(3600));
     }
 }
 

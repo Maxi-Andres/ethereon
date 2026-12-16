@@ -4,7 +4,7 @@
 use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
-use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData};
+use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData};
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK, SW_SHOWNORMAL};
@@ -53,6 +53,17 @@ pub fn paste(hwnd: HWND) -> Option<String> {
     }
 }
 
+/// El portapapeles tiene una imagen (captura, imagen copiada del navegador): bitmap, DIB o PNG.
+pub fn clipboard_has_image() -> bool {
+    const CF_BITMAP: u32 = 2;
+    const CF_DIB: u32 = 8;
+    const CF_DIBV5: u32 = 17;
+    unsafe {
+        let png = RegisterClipboardFormatW(windows::core::w!("PNG"));
+        [CF_BITMAP, CF_DIB, CF_DIBV5, png].iter().any(|&f| f != 0 && IsClipboardFormatAvailable(f).is_ok())
+    }
+}
+
 /// Abre un enlace o una ruta con el programa que tenga asociado Windows.
 pub fn open(target: &str) {
     unsafe {
@@ -72,6 +83,54 @@ pub fn caption(hwnd: HWND, bg: u32, fg: u32, light: bool) {
         let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(34), &c as *const _ as *const _, 4);
         let t = bgr(fg);
         let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(36), &t as *const _ as *const _, 4);
+    }
+}
+
+/// Las apps de Windows estan en modo claro (Configuracion > Personalizacion > Colores). Solo se
+/// lee si hay un esquema para el modo claro (`appearance.scheme_light`).
+pub fn apps_light() -> bool {
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+    let mut v = 0u32;
+    let mut n = 4u32;
+    let r = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
+            &HSTRING::from("AppsUseLightTheme"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut v as *mut u32 as *mut _),
+            Some(&mut n),
+        )
+    };
+    r.is_ok() && v != 0
+}
+
+/// Fondo de la ventana segun `[window]` (`opacity`, `backdrop`): con algo de transparencia, el
+/// "vidrio" ocupa toda la ventana (DwmExtendFrameIntoClientArea con -1) y Windows 11 pone detras
+/// el material pedido (Acrylic, Mica); opaca, lo de siempre (1 px arriba, por la sombra) y el
+/// material automatico. `first`: al crear la ventana, donde lo de siempre ya esta puesto.
+pub fn backdrop(hwnd: HWND, first: bool) {
+    use crate::config::sections::appearance::Backdrop;
+    use windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
+    use windows::Win32::UI::Controls::MARGINS;
+    let look = crate::view::look();
+    let see_through = look.translucent();
+    if first && !see_through {
+        return;
+    }
+    // DWMWA_SYSTEMBACKDROP_TYPE: 0 automatico, 1 ninguno, 2 Mica, 3 Acrylic, 4 Mica Alt.
+    let kind: i32 = match (see_through, look.window.backdrop) {
+        (false, _) => 0,
+        (true, Backdrop::Off) => 1,
+        (true, Backdrop::Mica) => 2,
+        (true, Backdrop::Acrylic) => 3,
+        (true, Backdrop::MicaAlt) => 4,
+    };
+    let m = if see_through { MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 } } else { MARGINS { cxLeftWidth: 0, cxRightWidth: 0, cyTopHeight: 1, cyBottomHeight: 0 } };
+    unsafe {
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &m);
+        let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(38), &kind as *const _ as *const _, 4);
     }
 }
 
@@ -99,4 +158,21 @@ pub fn error(msg: &str) {
     unsafe {
         MessageBoxW(None, &HSTRING::from(msg), &HSTRING::from("Etherm"), MB_OK | MB_ICONERROR);
     }
+}
+
+/// Texto a la salida estandar (`etherm --print-config`). Etherm es una app de ventana: si la salida
+/// no esta redirigida (`> etherm.toml`), se engancha a la consola de quien la lanzo.
+pub fn print(text: &str) {
+    use std::io::Write;
+    use windows::Win32::System::Console::{AttachConsole, GetStdHandle, ATTACH_PARENT_PROCESS, STD_OUTPUT_HANDLE};
+    let redirected = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) }.is_ok_and(|h| !h.is_invalid() && !h.0.is_null());
+    if !redirected && unsafe { AttachConsole(ATTACH_PARENT_PROCESS) }.is_ok() {
+        if let Ok(mut con) = std::fs::OpenOptions::new().write(true).open("CONOUT$") {
+            let _ = con.write_all(text.replace('\n', "\r\n").as_bytes());
+            return;
+        }
+    }
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(text.as_bytes());
+    let _ = out.flush();
 }

@@ -12,6 +12,7 @@
   import { prefs } from "../lib/prefs.svelte";
   import { app, hasEtherm, openEtherm, openLocal, openSftp, openTerminal } from "../lib/state.svelte";
   import { fadeQuick, pop } from "../lib/motion";
+  import { overlay } from "../lib/overlay";
 
   let query = $state("");
   let sel = $state(0);
@@ -21,15 +22,20 @@
   let shells = $state<LocalShell[]>(cache ?? []);
   if (!cache) api.localShells().then((l) => (shells = cache = l)).catch(() => {});
 
-  // Ctrl Enter abre la shell en Etherm (la terminal nativa), si esta.
+  // Etherm (la terminal nativa), si esta: su fila abre una pestaña de Etherm.
   let etherm = $state(false);
   hasEtherm().then((v) => (etherm = v));
 
-  type Item = { kind: "local"; shell: LocalShell } | { kind: "host"; host: NonNullable<typeof app.snap>["hosts"][number] };
+  type Item =
+    | { kind: "local"; shell: LocalShell }
+    | { kind: "etherm" }
+    | { kind: "host"; host: NonNullable<typeof app.snap>["hosts"][number] };
   const list = $derived.by((): Item[] => {
     const q = query.toLowerCase();
     const has = (...xs: string[]) => !q || xs.some((x) => x.toLowerCase().includes(q));
     return [
+      // Primero Etherm, la terminal nativa, en una pestaña con la shell que elija Etherm.
+      ...(etherm && has("Etherm", "native terminal", "local") ? [{ kind: "etherm" as const }] : []),
       ...shells.filter((sh) => has(sh.label, sh.id, "local")).map((shell) => ({ kind: "local" as const, shell })),
       ...(app.snap?.hosts ?? [])
         .filter((h) => has(h.name, h.hostname, ...(h.alt_addrs ?? []), h.serial?.port ?? "", h.group ?? "", h.description, ...h.tags))
@@ -45,12 +51,25 @@
     app.quickOpen = false;
   }
 
-  /** Enter abre la terminal; Shift Enter, los archivos del host (no en una consola serial);
-   *  Ctrl Enter, una shell local en Etherm. */
-  function pick(it: Item, files = false, native = false) {
+  // El mouse elige solo cuando se mueve: si New tab aparece debajo del cursor quieto, la fila que
+  // quedo abajo no se elige sola (Enter abre la primera hasta que el mouse se mueva).
+  let at: [number, number] | null = null;
+  let moved = false;
+  function hover(e: MouseEvent, i: number) {
+    if (!moved) {
+      if (at && (at[0] !== e.screenX || at[1] !== e.screenY)) moved = true;
+      else at = [e.screenX, e.screenY];
+    }
+    if (moved) sel = i;
+  }
+
+  /** Enter abre la terminal; Shift Enter, los archivos del host (no en una consola serial). */
+  function pick(it: Item, files = false) {
     close();
-    if (it.kind === "local" && native && etherm) openEtherm(it.shell.id);
-    else if (it.kind === "local") openLocal(it.shell.id);
+    if (it.kind === "etherm") openEtherm();
+    // Las filas de shells son la terminal de Ethereon; la de Etherm, Etherm (asi se elige aca,
+    // aunque Settings mande las pestañas locales a Etherm).
+    else if (it.kind === "local") openLocal(it.shell.id, undefined, "ethereon");
     else if (files && it.host.transport !== "serial") openSftp(it.host.name);
     else openTerminal(it.host.name);
   }
@@ -59,14 +78,14 @@
     if (e.key === "Escape") close();
     else if (e.key === "ArrowDown") sel = Math.min(sel + 1, list.length - 1);
     else if (e.key === "ArrowUp") sel = Math.max(sel - 1, 0);
-    else if (e.key === "Enter" && list[sel]) pick(list[sel], e.shiftKey, e.ctrlKey);
+    else if (e.key === "Enter" && list[sel]) pick(list[sel], e.shiftKey);
     else return;
     e.preventDefault();
   }
 </script>
 
 <div class="scrim" role="presentation" onclick={close} transition:fadeQuick|global></div>
-<div class="center"><div class="box card" role="dialog" transition:pop|global>
+<div class="center"><div class="box card" role="dialog" transition:pop|global use:overlay>
   <div class="search inbox bare">
     <Search size={15} />
     <input
@@ -78,11 +97,19 @@
     />
     <kbd>Esc</kbd>
   </div>
-  <div class="tip">Enter opens a terminal · Shift Enter opens the files{etherm ? " · Ctrl Enter opens a local shell in Etherm" : ""}</div>
+  <div class="tip">Enter opens a terminal · Shift Enter opens the files</div>
   <div class="list">
-    {#each list as it, i (it.kind + (it.kind === "local" ? it.shell.id : it.host.name))}
-      {#if it.kind === "local"}
-        <button class="item" class:on={i === sel} onmouseenter={() => (sel = i)} onclick={(e) => pick(it, false, e.ctrlKey)}>
+    {#each list as it, i (it.kind + (it.kind === "local" ? it.shell.id : it.kind === "host" ? it.host.name : ""))}
+      {#if it.kind === "etherm"}
+        <button class="item" class:on={i === sel} onmousemove={(e) => hover(e, i)} onclick={() => pick(it)}>
+          <span class="icon local"><Logo id="terminal" size={14} /></span>
+          <span class="name">Etherm</span>
+          <span class="addr ellipsis">Native terminal, in a tab</span>
+          <span class="grow"></span>
+          <span class="chip">this PC</span>
+        </button>
+      {:else if it.kind === "local"}
+        <button class="item" class:on={i === sel} onmousemove={(e) => hover(e, i)} onclick={() => pick(it)}>
           <span class="icon local"><Logo id={prefs.term.shellIcons[it.shell.id] ?? "terminal"} size={14} /></span>
           <span class="name">{it.shell.label}</span>
           <span class="grow"></span>
@@ -90,7 +117,7 @@
         </button>
       {:else}
       {@const h = it.host}
-      <button class="item" class:on={i === sel} onmouseenter={() => (sel = i)} onclick={(e) => pick(it, e.shiftKey)}>
+      <button class="item" class:on={i === sel} onmousemove={(e) => hover(e, i)} onclick={(e) => pick(it, e.shiftKey)}>
         <span class="icon {h.env}"><Logo id={hostIcon(h)} size={14} /></span>
         <span class="name">{h.name}</span>
         <span class="addr mono ellipsis">{addrOf(h, app.snap?.credentials)}</span>

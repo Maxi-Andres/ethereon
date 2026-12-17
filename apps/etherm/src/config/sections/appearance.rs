@@ -34,7 +34,7 @@ choice! {
         Modern = "modern" "Modern",
         // Hasta etherm-v0.9.1 se llamaba "auto" y era el de fabrica.
         Athanor = "athanor" | "auto" "athanor (follows its theme)",
-        Ethereon = "ethereon" "Ethereon",
+        Ethereon = "ethereon" "Ethereon (follows its theme)",
         AthanorPxplus = "athanor-pxplus" "athanor (PxPlus)",
         DarkPlus = "dark-plus" "Dark+",
         NoPreset = "none" "None (Ethereon values)",

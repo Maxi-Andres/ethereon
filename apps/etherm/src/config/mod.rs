@@ -276,18 +276,18 @@ pub fn effective(cfg: &Config, profile: &str) -> Config {
     out
 }
 
-/// Adentro de Ethereon, esta config toma los colores del tema de Ethereon (op `theme`): si no
-/// eligio un esquema propio. El de Ethereon (`ethereon-neovim`) o `auto` con los presets que no son
-/// un look propio (modern, ethereon, none) siguen a Ethereon; otro esquema, un esquema claro o los
-/// presets athanor y Dark+ quedan con los suyos.
+/// Adentro de Ethereon, esta config toma los colores del tema de Ethereon (op `theme`): es una
+/// opcion mas, como athanor sigue al suyo. La sigue el preset Ethereon (o none, que tiene sus
+/// valores) con su propio esquema (`auto` o `ethereon-neovim`, el que escribe Settings). Modern,
+/// athanor, Dark+, otro esquema o un esquema claro quedan con sus colores.
 pub fn follows_ethereon(cfg: &Config) -> bool {
     use sections::appearance::Preset;
-    if !cfg.appearance.scheme_light.is_empty() {
+    if !cfg.appearance.scheme_light.is_empty() || !matches!(cfg.appearance.preset, Preset::Ethereon | Preset::NoPreset) {
         return false;
     }
     match &cfg.appearance.scheme {
         Auto::Set(s) => s == "ethereon-neovim",
-        Auto::Preset => matches!(cfg.appearance.preset, Preset::Modern | Preset::Ethereon | Preset::NoPreset),
+        Auto::Preset => true,
     }
 }
 
@@ -321,17 +321,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_configs_without_their_own_scheme_follow_ethereon() {
+    fn only_the_ethereon_preset_follows_ethereon() {
         let f = |toml: &str| {
             let (c, issues) = file::parse(toml);
             assert!(issues.is_empty(), "{toml}: {issues:?}");
             follows_ethereon(&c)
         };
-        // De fabrica, el preset Ethereon con su esquema (lo que escribe Settings) o sin esquema.
-        assert!(f(""));
+        // El preset Ethereon con su esquema (lo que escribe Settings) o sin esquema.
         assert!(f("[appearance]\npreset = \"ethereon\"\nscheme = \"ethereon-neovim\"\n"));
+        assert!(f("[appearance]\npreset = \"ethereon\"\n"));
         assert!(f("[appearance]\npreset = \"none\"\n"));
-        // Un esquema elegido o un look propio quedan con los suyos.
+        // Modern (el de fabrica), otro esquema u otro look quedan con los suyos.
+        assert!(!f(""));
+        assert!(!f("[appearance]\npreset = \"modern\"\n"));
+        assert!(!f("[appearance]\nscheme = \"ethereon-neovim\"\n"));
+        assert!(!f("[appearance]\npreset = \"ethereon\"\nscheme = \"dark-plus\"\n"));
         assert!(!f("[appearance]\nscheme = \"dark-plus\"\n"));
         assert!(!f("[appearance]\npreset = \"athanor\"\n"));
         assert!(!f("[appearance]\npreset = \"dark-plus\"\n"));

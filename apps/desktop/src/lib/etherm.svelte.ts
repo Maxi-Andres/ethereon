@@ -13,6 +13,7 @@ import { onOverlays, overlayRect, overlays } from "./overlay";
 import { prefs } from "./prefs.svelte";
 import { movingPane, runChord } from "./shortcuts";
 import { app, hasEtherm, toast, type TermTab } from "./state.svelte";
+import { termFont } from "./termfonts";
 import { cssVar } from "./themes";
 
 interface Pane {
@@ -317,7 +318,14 @@ export function themeColors(): EthermColors | null {
   const dim = solid("--text-3");
   const accent = solid("--accent");
   if (!fg || !cursor || !dim || !accent || !sel || ansi.length !== 16 || ansi.some((c) => !c)) return null;
-  return { bg, fg, cursor, selection: hex(sel, true), dim, accent, ansi: ansi as string[] };
+  // La fuente y el tamaño, como los arma TermPane: la lista de termFont() sin comillas ni las
+  // genericas (Etherm busca cada una entre las suyas y las de Windows).
+  const fonts = termFont()
+    .split(",")
+    .map((f) => f.trim().replace(/^["']|["']$/g, ""))
+    .filter((f) => f && !/^(ui-)?monospace$/i.test(f));
+  const size = prefs.term.fontSize || parseInt(cssVar("--term-font-size")) || 13;
+  return { bg, fg, cursor, selection: hex(sel, true), dim, accent, ansi: ansi as string[], fonts, size, syntax: prefs.term.syntax };
 }
 
 /** Le manda a Etherm los colores del tema si cambiaron (al arrancar y al cambiar de tema). */
@@ -392,6 +400,11 @@ function init() {
     };
     const mo = new MutationObserver(onStyle);
     for (const el of [document.documentElement, document.body]) mo.observe(el, { attributes: true, attributeFilter: ["style", "class", "data-theme"] });
+    // La fuente, el tamaño (el zoom) y el resaltado son preferencias, no estilo.
+    $effect(() => {
+      void [prefs.term.fontSize, prefs.term.fontFamily, prefs.term.syntax];
+      onStyle();
+    });
     // Los atajos que Etherm devuelve en vez de usarlos.
     $effect(() => {
       const c = forwardedChords();

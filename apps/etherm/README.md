@@ -224,10 +224,12 @@ With the `athanor` preset:
   with Hack Nerd Font Mono, no antialiasing, 164x46 cells.
 - **illusi0n theme, or no athanor files**: Dark+ and Hack Nerd Font Mono.
 
-The fonts are embedded in the exe (JetBrains Mono latin and latin-ext, regular and bold, as woff2 from
-`@fontsource/jetbrains-mono`, OFL; Symbols Nerd Font Mono from `apps/desktop/src/fonts`, MIT), so
-nothing has to be installed. Loading them costs about 3.5 ms (once per renderer: 2 ms unpacking the
-four woff2, 1 ms building the collections; Symbols Nerd Font Mono is read in place, not copied).
+The fonts of Ethereon's themes are embedded in the exe (JetBrains Mono latin and latin-ext, regular
+and bold, as woff2 from `@fontsource/jetbrains-mono`, OFL; Geist Mono latin and latin-ext, the
+variable font from `@fontsource-variable/geist-mono`, OFL; PxPlus IBM VGA 8x16, CC BY-SA, and
+Symbols Nerd Font Mono, MIT, both from `apps/desktop/src/fonts`), so nothing has to be installed.
+Loading them costs a few ms (once per renderer: unpacking the woff2 and building the collections;
+the ttf files are read in place, not copied).
 
 What makes it look like xterm.js in Chromium rather than like a native terminal:
 

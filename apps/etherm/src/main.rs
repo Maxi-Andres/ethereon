@@ -251,9 +251,9 @@ struct App {
     palette: Option<Box<palette::CommandPalette>>,
     /// El estilo de los perfiles con opciones propias (`[profile.lab.appearance]`), por id.
     profile_styles: std::collections::HashMap<String, Style>,
-    /// Los colores del tema de Ethereon (panel de embed, op `theme`): los usan los perfiles que no
-    /// eligieron un esquema propio (`config::follows_ethereon`). `None`: los de Etherm.
-    theme: Option<config::Palette>,
+    /// La terminal de Ethereon (panel de embed, op `theme`): la usan los perfiles con la config
+    /// Ethereon (`config::follows_ethereon`). `None`: lo de Etherm.
+    theme: Option<config::EthereonTheme>,
     /// El perfil cuya apariencia (`[appearance]`, `[cursor]`) esta publicada en view.rs; `None`,
     /// la de la ventana.
     look_profile: Option<String>,
@@ -722,7 +722,7 @@ impl App {
             // perfil).
             for i in 0..self.tabs.len() {
                 if self.tabs[i].v.highlighter.is_some() {
-                    let h = highlight::for_shell(&self.tabs[i].shell.name, &self.tab_cfg(&self.tabs[i].shell.profile));
+                    let h = highlight::for_shell(&self.tabs[i].shell.name, &self.hl_cfg(&self.tabs[i].shell.profile));
                     self.tabs[i].v.highlighter = Some(h);
                 }
             }
@@ -786,13 +786,28 @@ impl App {
     /// (`[profile.lab.appearance] scheme = ...`).
     fn style_for(&mut self, profile: &str) -> Style {
         let mut s = self.own_style_for(profile);
-        if let Some(p) = self.theme.clone() {
-            let follows = if config::has_overrides(&self.cfg, profile) { config::follows_ethereon(&config::effective(&self.cfg, profile)) } else { config::follows_ethereon(&self.cfg) };
-            if follows {
-                s.palette = p;
+        if self.follows_theme(profile) {
+            if let Some(t) = &self.theme {
+                t.apply(&mut s);
             }
         }
         s
+    }
+
+    /// La config del resaltado de un perfil: con la config Ethereon, prendido o apagado como en
+    /// Ethereon (Settings → Terminal).
+    fn hl_cfg(&self, profile: &str) -> Config {
+        let mut c = self.tab_cfg(profile).into_owned();
+        if let (true, Some(t)) = (self.follows_theme(profile), &self.theme) {
+            c.highlight.enabled = t.syntax;
+        }
+        c
+    }
+
+    /// Panel de embed: las pestañas de este perfil siguen el tema de Ethereon (hay tema y la config
+    /// del perfil elige seguirlo, ver `config::follows_ethereon`).
+    fn follows_theme(&self, profile: &str) -> bool {
+        self.theme.is_some() && if config::has_overrides(&self.cfg, profile) { config::follows_ethereon(&config::effective(&self.cfg, profile)) } else { config::follows_ethereon(&self.cfg) }
     }
 
     /// El estilo de `etherm.toml` (el del perfil, si tiene opciones propias), sin el tema de Ethereon.
@@ -808,10 +823,19 @@ impl App {
         l.style
     }
 
-    /// Panel de embed: los colores del tema de Ethereon (`None`: vuelven los de Etherm).
-    fn set_theme(&mut self, theme: Option<config::Palette>) {
+    /// Panel de embed: la terminal de Ethereon (`None`: vuelve lo de Etherm). El resaltado de cada
+    /// pestaña se arma de nuevo (Ethereon lo pudo prender o apagar).
+    fn set_theme(&mut self, theme: Option<config::EthereonTheme>) {
         if self.theme != theme {
+            let syntax = |t: &Option<config::EthereonTheme>| t.as_ref().map(|t| t.syntax);
+            let rehl = syntax(&self.theme) != syntax(&theme);
             self.theme = theme;
+            if rehl {
+                for i in 0..self.tabs.len() {
+                    let h = highlight::for_shell(&self.tabs[i].shell.name, &self.hl_cfg(&self.tabs[i].shell.profile));
+                    self.tabs[i].v.highlighter = Some(h);
+                }
+            }
             self.sync_style(true);
         }
     }
@@ -821,6 +845,14 @@ impl App {
     fn sync_style(&mut self, force: bool) {
         self.publish_look(false);
         let profiles: Vec<String> = self.tabs.iter().map(|t| t.shell.profile.clone()).collect();
+        // Siguiendo a Ethereon, el fondo es su tarjeta (transparente aca); si no, el propio.
+        let clear = self.embed.is_some() && self.follows_theme(&profiles[self.active]);
+        if clear != self.renderer.clear {
+            let _ = self.renderer.set_clear(self.hwnd, clear);
+            if !force && self.style_for(&profiles[self.active]) == self.style {
+                self.render();
+            }
+        }
         for (i, p) in profiles.iter().enumerate() {
             let pal = self.style_for(p).palette;
             *self.tabs[i].shared.palette.lock().unwrap() = pal;
@@ -933,7 +965,7 @@ impl App {
             cursor_on: true,
             link: None,
             search: None,
-            highlighter: Some(highlight::for_shell(&shell.name, &self.tab_cfg(&shell.profile))),
+            highlighter: Some(highlight::for_shell(&shell.name, &self.hl_cfg(&shell.profile))),
             hud: None,
             message: None,
             notice: self.notice.clone(),

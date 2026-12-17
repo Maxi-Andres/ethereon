@@ -276,6 +276,43 @@ pub fn effective(cfg: &Config, profile: &str) -> Config {
     out
 }
 
+/// Lo que manda Ethereon de su terminal (op `theme`): con la config Ethereon, el panel se ve como
+/// sus pestañas de xterm.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EthereonTheme {
+    pub palette: Palette,
+    /// Las fuentes de `termFont()`, en orden (vacia: las del preset).
+    pub fonts: Vec<String>,
+    /// El tamaño de la terminal (con el zoom), en puntos.
+    pub size_pt: Option<f32>,
+    /// El resaltado de la salida (Settings → Terminal → Syntax highlighting).
+    pub syntax: bool,
+}
+
+impl EthereonTheme {
+    /// Pone colores, fuentes y tamaño en el estilo. Las familias de @fontsource-variable se llaman
+    /// "X Variable" en el CSS de Ethereon; el archivo dice "X": van las dos.
+    pub fn apply(&self, s: &mut Style) {
+        s.palette = self.palette.clone();
+        if !self.fonts.is_empty() {
+            let mut fonts = Vec::new();
+            for f in &self.fonts {
+                if let Some(base) = f.strip_suffix(" Variable") {
+                    fonts.push(base.to_string());
+                }
+                fonts.push(f.clone());
+            }
+            // Las fuentes de pixeles se ven nitidas solo sin suavizado (como el preset de athanor).
+            s.aliased = fonts.first().is_some_and(|f| ["PxPlus", "Px437", "Mx437", "PxIBM", "Ac437"].iter().any(|p| f.contains(p)));
+            s.fonts = fonts;
+        }
+        if let Some(pt) = self.size_pt {
+            s.size_pt = pt;
+        }
+        s.xterm = true;
+    }
+}
+
 /// Adentro de Ethereon, esta config toma los colores del tema de Ethereon (op `theme`): es una
 /// opcion mas, como athanor sigue al suyo. La sigue el preset Ethereon (o none, que tiene sus
 /// valores) con su propio esquema (`auto` o `ethereon-neovim`, el que escribe Settings). Modern,

@@ -524,6 +524,12 @@ export interface EthermColors {
   dim: string;
   accent: string;
   ansi: string[];
+  /** Las fuentes de la terminal en orden (termFont()), sin comillas ni las genericas. */
+  fonts: string[];
+  /** Tamaño de la terminal en pixeles CSS (con el zoom). */
+  size: number;
+  /** Resaltado de la salida (Settings → Terminal). */
+  syntax: boolean;
 }
 
 export type EthermRect = [number, number, number, number];

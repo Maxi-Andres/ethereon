@@ -152,8 +152,9 @@ pub enum Op {
         #[serde(default)]
         radius: f64,
     },
-    /// Los colores del tema de Ethereon para todos los paneles (los de ahora y los que se abran);
-    /// sin `colors`, cada panel vuelve a los de su `etherm.toml`.
+    /// La terminal de Ethereon (colores, fuentes, tamaño, resaltado) para todos los paneles (los
+    /// de ahora y los que se abran) con la config Ethereon; sin `colors`, cada panel vuelve a lo de
+    /// su `etherm.toml`.
     Theme {
         #[serde(default)]
         colors: Option<Colors>,
@@ -161,8 +162,9 @@ pub enum Op {
     Quit,
 }
 
-/// Los colores de un tema de Ethereon: `#rrggbb`, salvo `selection`, que puede ser translucida
-/// (`#rrggbbaa`, encima del fondo, como la dibuja Ethereon).
+/// La terminal de Ethereon. Colores `#rrggbb`, salvo `selection`, que puede ser translucida
+/// (`#rrggbbaa`, encima del fondo, como la dibuja Ethereon). `fonts`: las de `termFont()` en orden;
+/// `size`: pixeles CSS (con el zoom); `syntax`: el resaltado de la salida.
 #[derive(Deserialize, Debug, PartialEq, Clone)]
 pub struct Colors {
     pub bg: String,
@@ -172,9 +174,22 @@ pub struct Colors {
     pub dim: String,
     pub accent: String,
     pub ansi: Vec<String>,
+    #[serde(default)]
+    pub fonts: Vec<String>,
+    #[serde(default)]
+    pub size: Option<f64>,
+    #[serde(default)]
+    pub syntax: bool,
 }
 
 impl Colors {
+    /// Todo junto, para los paneles. Error si un color no se entiende.
+    pub fn theme(&self) -> Result<config::EthereonTheme, String> {
+        // 14 px CSS = 10,5 pt (96 px por pulgada, 72 pt).
+        let size_pt = self.size.filter(|s| s.is_finite() && (4.0..=200.0).contains(s)).map(|s| (s * 0.75) as f32);
+        Ok(config::EthereonTheme { palette: self.palette()?, fonts: self.fonts.iter().map(|f| f.trim().to_string()).filter(|f| !f.is_empty()).collect(), size_pt, syntax: self.syntax })
+    }
+
     /// Como paleta de Etherm. Error si falta un color o alguno no se entiende.
     pub fn palette(&self) -> Result<config::Palette, String> {
         let c = |name: &str, v: &str| config::schemes::hex(v).ok_or(format!("theme: bad color {name} {v:?}"));
@@ -485,8 +500,8 @@ struct Host {
     base: Option<render::Prepared>,
     prep: Option<std::thread::JoinHandle<Result<render::Prepared, String>>>,
     panes: HashMap<u64, Rec>,
-    /// El tema de Ethereon (op `theme`) para los paneles; `None`: el de `etherm.toml`.
-    theme: Option<config::Palette>,
+    /// La terminal de Ethereon (op `theme`) para los paneles; `None`: lo de `etherm.toml`.
+    theme: Option<config::EthereonTheme>,
 }
 
 thread_local! {
@@ -611,10 +626,10 @@ fn open(id: u64, shell: Option<String>, cwd: Option<String>, rect: Rect, visible
         None => base.clone(),
     };
     let theme = with_host(|h| h.theme.clone()).flatten();
-    if let Some(p) = &theme {
-        if config::follows_ethereon(own.as_ref().unwrap_or(&cfg)) {
-            style.palette = p.clone();
-        }
+    // La config Ethereon: la terminal de Ethereon tal cual (colores, fuentes, tamaño, resaltado).
+    let follows = theme.as_ref().filter(|_| config::follows_ethereon(own.as_ref().unwrap_or(&cfg)));
+    if let Some(t) = follows {
+        t.apply(&mut style);
     }
     let dpi = unsafe { crate::window_dpi(parent) };
     let hwnd = unsafe { pane_window(parent, rect)? };
@@ -633,11 +648,18 @@ fn open(id: u64, shell: Option<String>, cwd: Option<String>, rect: Rect, visible
     };
     let (w, h) = (rect.w.max(1) as u32, rect.h.max(1) as u32);
     let _ = renderer.resize(w, h);
+    // Siguiendo a Ethereon, el fondo es el de su tarjeta: el panel lo deja ver (ver `Renderer::clear`).
+    if follows.is_some() {
+        let _ = renderer.set_clear(hwnd, true);
+    }
     let m = renderer.metrics();
     let grid = Geom { s: dpi as f32 / 96.0, w, h, bare: true }.grid();
     let cols = ((grid[2] - grid[0]) / m.cell_w).max(2) as usize;
     let rows = ((grid[3] - grid[1]) / m.cell_h).max(1) as usize;
-    let tab_cfg = own.clone().unwrap_or_else(|| cfg.clone());
+    let mut tab_cfg = own.clone().unwrap_or_else(|| cfg.clone());
+    if let Some(t) = follows {
+        tab_cfg.highlight.enabled = t.syntax;
+    }
     let v = ViewState { focused: false, cursor_on: true, link: None, search: None, highlighter: Some(crate::highlight::for_shell(&shell.name, &tab_cfg)), hud: None, message: None, notice: notice.clone(), hints: None };
     let dir = match cwd.filter(|c| !c.trim().is_empty()) {
         Some(c) => Some(PathBuf::from(c)),
@@ -850,7 +872,7 @@ fn shape(id: u64, radius: f64) -> Result<(), String> {
 
 /// `theme`: guarda los colores para los paneles que se abran y se los pone a los abiertos.
 fn set_theme(colors: Option<Colors>) -> Result<(), String> {
-    let theme = colors.map(|c| c.palette()).transpose()?;
+    let theme = colors.map(|c| c.theme()).transpose()?;
     let apps: Vec<Rc<RefCell<App>>> = with_host(|h| {
         h.theme = theme.clone();
         h.panes.values().map(|r| r.app.clone()).collect()
@@ -1125,7 +1147,6 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
 /// `etherm --embed <hwnd>`: el host. `loading`: la config que se lee en otro hilo desde el arranque.
 pub fn run(parent: u64, loading: Option<std::thread::JoinHandle<config::Loaded>>) -> Result<(), String> {
     ACTIVE.store(true, Ordering::Release);
-    render::EMBED.store(true, Ordering::Release);
     let parent = as_hwnd(parent);
     let loaded = loading.and_then(|h| h.join().ok()).unwrap_or_else(|| config::load_all(None));
     crate::view::set_look(&loaded.cfg);
@@ -1273,6 +1294,18 @@ mod tests {
         let Op::Theme { colors: Some(c) } = parse(&line).unwrap() else { panic!("no theme") };
         let p = c.palette().unwrap();
         assert_eq!((p.bg, p.fg, p.accent, p.ansi[15]), (0x101010, 0xe0e0e0, 0x8a7cff, 0x00000f));
+        // Sin fuentes ni tamaño (Ethereon viejo): los del preset, sin resaltado.
+        let t = c.theme().unwrap();
+        assert_eq!((t.fonts.len(), t.size_pt, t.syntax), (0, None, false));
+        let line2 = line.replace(r#""ansi":"#, r#""fonts":["Geist Mono Variable","Symbols Nerd Font Mono"],"size":13,"syntax":true,"ansi":"#);
+        let Op::Theme { colors: Some(c2) } = parse(&line2).unwrap() else { panic!("no theme") };
+        let t = c2.theme().unwrap();
+        assert_eq!((t.fonts.clone(), t.size_pt, t.syntax), (vec!["Geist Mono Variable".to_string(), "Symbols Nerd Font Mono".to_string()], Some(9.75), true));
+        // En el estilo: la familia del archivo antes que la del CSS, el tamaño y la celda de xterm.
+        let mut s = config::Style { palette: p.clone(), fonts: vec!["JetBrains Mono".into()], size_pt: 10.5, aliased: false, xterm: false, cols: 80, rows: 24, font_x: Default::default() };
+        t.apply(&mut s);
+        assert_eq!(s.fonts, ["Geist Mono", "Geist Mono Variable", "Symbols Nerd Font Mono"]);
+        assert_eq!((s.size_pt, s.xterm, s.aliased), (9.75, true, false));
         assert!(!p.light);
         // La seleccion translucida queda entre el fondo y el blanco.
         assert!(p.selection > 0x101010 && p.selection < 0xffffff);

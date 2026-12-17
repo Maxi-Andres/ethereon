@@ -108,8 +108,9 @@ pub enum Op {
     Quit,
 }
 
-/// Los colores de un tema, como los lee la interfaz: `#rrggbb` (la seleccion puede ser
-/// `#rrggbbaa`). Etherm los valida.
+/// La terminal de Ethereon, como la lee la interfaz: colores `#rrggbb` (la seleccion puede ser
+/// `#rrggbbaa`), las fuentes de `termFont()` en orden, el tamaño en pixeles CSS y si resalta la
+/// salida. Etherm lo valida.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Colors {
     pub bg: String,
@@ -119,6 +120,12 @@ pub struct Colors {
     pub dim: String,
     pub accent: String,
     pub ansi: Vec<String>,
+    #[serde(default)]
+    pub fonts: Vec<String>,
+    #[serde(default)]
+    pub size: Option<f64>,
+    #[serde(default)]
+    pub syntax: bool,
 }
 
 impl Op {
@@ -682,11 +689,16 @@ mod tests {
             dim: "#808080".into(),
             accent: "#8a7cff".into(),
             ansi: vec!["#000000".into(); 16],
+            fonts: vec!["Geist Mono Variable".into(), "Symbols Nerd Font Mono".into()],
+            size: Some(13.0),
+            syntax: false,
         };
         let v: serde_json::Value = serde_json::from_str(&Op::Theme { colors: Some(colors) }.line()).unwrap();
         assert_eq!(v["op"], "theme");
         assert_eq!(v["colors"]["selection"], "#ffffff80");
         assert_eq!(v["colors"]["ansi"].as_array().unwrap().len(), 16);
+        assert_eq!(v["colors"]["fonts"][0], "Geist Mono Variable");
+        assert_eq!((v["colors"]["size"].as_f64(), v["colors"]["syntax"].as_bool()), (Some(13.0), Some(false)));
         let v: serde_json::Value = serde_json::from_str(&Op::Theme { colors: None }.line()).unwrap();
         assert!(v["colors"].is_null());
     }

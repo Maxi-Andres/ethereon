@@ -277,7 +277,7 @@ pub fn build(emu: &mut Emu, r: &mut Renderer, v: &mut ViewState, pal: &Palette, 
     // La forma a la que vuelve el cursor cuando la aplicacion no pide otra (o pide DECSCUSR 0).
     emu.set_cursor_default(cursor_style(look.cursor.shape));
     let cursor_color = resolve_color(&look.cursor.color, pal);
-    r.fx = crate::render::Fx { cursor: Some(cursor_color), opacity: look.opacity(), dim: if v.focused { 0.0 } else { look.window.unfocused_dim as f32 } };
+    r.fx = crate::render::Fx { cursor: Some(cursor_color), opacity: if r.clear { 0.0 } else { look.opacity() }, dim: if v.focused { 0.0 } else { look.window.unfocused_dim as f32 } };
     let term = &emu.term;
     let cols = term.columns();
     let rows = term.screen_lines();

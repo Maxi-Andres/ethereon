@@ -47,7 +47,7 @@ Ethereon → Etherm (stdin):
 | `visible` | `id`, `visible` | show / hide (tab switched away, workspace member hidden) |
 | `holes` | `id`, `rects` [[x,y,w,h]...] (parent client coords) | Ethereon overlays covering the pane: exclude them with `SetWindowRgn` so the webview shows through. Empty list = whole pane |
 | `shape` | `id`, `radius` (physical px, 0 = square) | inner corner radius of the card holding the pane: the window region gets rounded corners so the card's border shows. Ethereon reads it from the closest `.card` (`border-radius` minus `border-width`) |
-| `theme` | `colors` {`bg`,`fg`,`cursor`,`selection`,`dim`,`accent`,`ansi` [16]} or null | Ethereon's current terminal colors, opaque hex (`selection` may be `#rrggbbaa`). Applied to every pane whose effective config follows Ethereon (`config::follows_ethereon`: preset `ethereon` or `none`, with scheme `auto` or `ethereon-neovim` and no `scheme_light`). Following Ethereon is a choice like any other preset: `modern` (the factory default), athanor, Dark+ and any other scheme keep their own colors. Sent after `keys` at start and whenever the theme changes; null = back to each pane's own colors |
+| `theme` | `colors` {`bg`,`fg`,`cursor`,`selection`,`dim`,`accent`,`ansi` [16], `fonts` [..], `size`, `syntax`} or null | Ethereon's terminal as its xterm tabs draw it: colors as opaque hex (`selection` may be `#rrggbbaa`), the `termFont()` families in order (no quotes, no generic names), the size in CSS px including zoom, and whether output highlighting is on. A following pane uses all of it (the font list goes first, with `X` tried before `X Variable`) and draws its own background fully transparent, so Ethereon's card (`--term-bg`, opacity and blur) shows through exactly as under xterm. Applied to every pane whose effective config follows Ethereon (`config::follows_ethereon`: preset `ethereon` or `none`, with scheme `auto` or `ethereon-neovim` and no `scheme_light`). Following Ethereon is a choice like any other preset: `modern` (the factory default), athanor, Dark+ and any other scheme keep their own colors. Sent after `keys` at start and whenever the theme changes; null = back to each pane's own colors |
 | `focus` | `id` | give keyboard focus to the pane |
 | `blur` | — | Ethereon took focus back (webview); stop drawing the focused cursor. Ignored by the pane that holds the keyboard focus again by the time it arrives |
 | `input` | `id`, `text` | type text into the pane's shell (snippets, paste from Ethereon) |
@@ -240,6 +240,10 @@ opens a separate Etherm window any more: the tray item, the Open button, "Keep E
 - The `focus` op and Windows restoring focus were not verified on screen: the test window is never
   active, so Ethereon never sends `focus`. Click-to-focus was verified (posted click → `focus` event
   → the pane becomes active).
+- With Ethereon's output highlighting on, a following pane uses Etherm's own rules (`highlight.rs`),
+  not `lib/highlight.ts`: both color errors, IPs and device prompts, but Etherm also colors
+  PowerShell and bash prompts. Fonts chosen in Settings that are not embedded in Etherm (Fira Code,
+  IBM Plex Mono, Source Code Pro) must be installed in Windows, or the next font in the list is used.
 - No dimming of Etherm panes behind scrims.
 - A move-pane chord whose modifiers are released before the webview takes focus commits on the next
   mouse move or key, not on release.

@@ -12,7 +12,6 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
 use std::rc::{Rc, Weak};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use windows::core::{Interface, Result, HSTRING, PCSTR, PCWSTR};
@@ -177,16 +176,10 @@ thread_local! {
     static SHARED: RefCell<Vec<Weak<RefCell<Glyphs>>>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Modo embed: las cadenas de intercambio siempre opacas (un panel hijo de otra ventana no puede
-/// dejar ver lo de atras) y `Present` sin esperar el refresco (ver `draw`).
-pub static EMBED: AtomicBool = AtomicBool::new(false);
-
-fn embed() -> bool {
-    EMBED.load(Ordering::Relaxed)
-}
-
 /// La composicion de DirectComposition que muestra una cadena de intercambio con alfa (fondo
-/// transparente, `window.opacity` < 1): un visual con la cadena, en la ventana.
+/// transparente, `window.opacity` < 1): un visual con la cadena, en la ventana. En un panel de
+/// embed (ventana hija) tambien sirve: se mezcla con la webview de Ethereon que tiene abajo
+/// (medido: el 30 % de Dark+ sobre la tarjeta), ver `Renderer::clear`.
 struct Comp {
     device: windows::Win32::Graphics::DirectComposition::IDCompositionDevice,
     _target: windows::Win32::Graphics::DirectComposition::IDCompositionTarget,
@@ -213,9 +206,9 @@ impl Drop for Comp {
 /// La cadena de intercambio de la ventana. Opaca (lo de siempre): una cadena de la ventana, con el
 /// alfa ignorado. Con fondo transparente: una de composicion con alfa premultiplicado, puesta en
 /// la ventana con DirectComposition (las cadenas de una ventana no pueden tener alfa).
-unsafe fn swap_chain(device: &ID3D11Device, factory: &IDXGIFactory2, hwnd: HWND, w: u32, h: u32) -> Result<(IDXGISwapChain1, Option<Comp>)> {
+unsafe fn swap_chain(device: &ID3D11Device, factory: &IDXGIFactory2, hwnd: HWND, w: u32, h: u32, translucent: bool) -> Result<(IDXGISwapChain1, Option<Comp>)> {
     use windows::Win32::Graphics::DirectComposition::*;
-    if embed() || !crate::view::look().translucent() {
+    if !translucent {
         let desc = DXGI_SWAP_CHAIN_DESC1 {
             Format: DXGI_FORMAT_B8G8R8A8_UNORM,
             SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
@@ -286,6 +279,9 @@ pub struct Renderer {
     comp: Option<Comp>,
     /// Lo que view.rs decidio para el cuadro (cursor, opacidad, atenuado).
     pub fx: Fx,
+    /// Panel de embed que sigue el tema de Ethereon: su fondo es transparente del todo y se ve la
+    /// tarjeta de Ethereon (con su `--term-bg`, su transparencia y su desenfoque), como xterm.
+    pub clear: bool,
     /// Dibuja con WARP (Direct3D por software), ver `Kind`.
     pub warp: bool,
     rtv: Option<ID3D11RenderTargetView>,
@@ -359,7 +355,7 @@ impl Prepared {
     /// La cadena de intercambio de la ventana: lo unico del renderer que necesita el HWND.
     pub fn attach(self, hwnd: HWND) -> Result<Renderer> {
         unsafe {
-            let (swap, comp) = swap_chain(&self.device, &self.factory, hwnd, 0, 0)?;
+            let (swap, comp) = swap_chain(&self.device, &self.factory, hwnd, 0, 0, crate::view::look().translucent())?;
             let _ = self.factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
             crate::trace::mark("swapchain");
             self.own(Some(swap), comp)
@@ -381,6 +377,7 @@ impl Prepared {
                 swap,
                 comp,
                 fx: Fx::default(),
+                clear: false,
                 rtv: None,
                 vs: self.vs,
                 ps: self.ps,
@@ -416,7 +413,7 @@ impl Prepared {
     /// intercambio, el atlas de la interfaz (settings, la paleta) y el de las imagenes.
     pub fn attach_shared(&mut self, hwnd: HWND, style: &Style, dpi: u32) -> Result<Renderer> {
         unsafe {
-            let (swap, comp) = swap_chain(&self.device, &self.factory, hwnd, 0, 0)?;
+            let (swap, comp) = swap_chain(&self.device, &self.factory, hwnd, 0, 0, crate::view::look().translucent())?;
             let consts = buffer(&self.device, std::mem::size_of::<Consts>() as u32, D3D11_BIND_CONSTANT_BUFFER, 0, 0)?;
             let ui = self.ui.sibling(&self.device, &self.d2d)?;
             // Las letras de `prepare` entran al registro la primera vez (si son de esta fuente).
@@ -446,6 +443,7 @@ impl Prepared {
             swap: Some(swap),
             comp,
             fx: Fx::default(),
+            clear: false,
             rtv: None,
             vs: self.vs.clone(),
             ps: self.ps.clone(),
@@ -536,7 +534,7 @@ impl Renderer {
             self.comp = None;
             let dxgi: IDXGIDevice1 = self.device.cast()?;
             let factory: IDXGIFactory2 = dxgi.GetAdapter()?.GetParent()?;
-            let (swap, comp) = swap_chain(&self.device, &factory, hwnd, w.max(1), h.max(1))?;
+            let (swap, comp) = swap_chain(&self.device, &factory, hwnd, w.max(1), h.max(1), self.see_through())?;
             self.swap = Some(swap);
             self.comp = comp;
         }
@@ -565,7 +563,7 @@ impl Renderer {
     /// `window.opacity` paso de opaca a transparente o al reves: otra clase de cadena de
     /// intercambio (ver `swap_chain`). Sin cambio, nada.
     pub fn set_translucent(&mut self, hwnd: HWND) -> Result<()> {
-        if crate::view::look().translucent() == self.comp.is_some() {
+        if self.see_through() == self.comp.is_some() {
             return Ok(());
         }
         let (w, h) = (self.width, self.height);
@@ -1100,6 +1098,17 @@ impl Renderer {
     pub fn translucent(&self) -> bool {
         self.comp.is_some()
     }
+
+    /// Si la cadena tiene que tener alfa: `clear` o `window.opacity` < 1.
+    fn see_through(&self) -> bool {
+        self.clear || crate::view::look().translucent()
+    }
+
+    /// `clear` (ver el campo); si cambia la clase de cadena, otra.
+    pub fn set_clear(&mut self, hwnd: HWND, clear: bool) -> Result<()> {
+        self.clear = clear;
+        self.set_translucent(hwnd)
+    }
 }
 
 /// Si una letra de una celda puede salir mas ancha que la celda y hay que medirla: una sola, fuera
@@ -1248,7 +1257,7 @@ pub fn font_features(family: &str) -> Vec<(String, String)> {
 unsafe fn features_of(family: &str) -> Option<Vec<(String, String)>> {
     let dw: IDWriteFactory2 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
     let (w, s) = (DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL);
-    let own = if family == "JetBrains Mono" || family == "Symbols Nerd Font Mono" { embedded(&dw) } else { None };
+    let own = if EMBEDDED_FAMILIES.contains(&family) { embedded(&dw) } else { None };
     let font = own.as_ref().and_then(|e| find_font(&dw, Some(&e.main), family, w, s)).or_else(|| find_font(&dw, None, family, w, s))?;
     let face = font.CreateFontFace().ok()?;
     let mut data = std::ptr::null_mut();
@@ -1459,19 +1468,28 @@ unsafe fn make_image_atlas(device: &ID3D11Device) -> Result<ImageAtlas> {
     Ok(ImageAtlas { tex, srv: srv.unwrap(), size, shelf: (0, 0, 0), placed: HashMap::new() })
 }
 
-// Fuentes adentro del exe: JetBrains Mono (la del tema neovim de Ethereon y la de la barra) como
-// woff2 de @fontsource (latin y latin-ext, 400 y 700; OFL) y Symbols Nerd Font Mono (MIT, la misma
-// que usa Ethereon) para los iconos. Asi Etherm se ve igual aunque no esten instaladas.
+// Fuentes adentro del exe, las de los temas de Ethereon: JetBrains Mono (neovim y la barra) como
+// woff2 de @fontsource (latin y latin-ext, 400 y 700; OFL), Geist Mono (Default, Warp, Poolsuite y
+// Haze; la variable de @fontsource-variable, latin y latin-ext; OFL), PxPlus IBM VGA 8x16 (Athanor;
+// CC BY-SA) y Symbols Nerd Font Mono (MIT) para los iconos. Asi Etherm se ve igual que Ethereon
+// aunque no esten instaladas.
 const JBM: [&[u8]; 2] = [include_bytes!("../fonts/JetBrainsMono-Regular-latin.woff2"), include_bytes!("../fonts/JetBrainsMono-Bold-latin.woff2")];
 const JBM_EXT: [&[u8]; 2] = [include_bytes!("../fonts/JetBrainsMono-Regular-latin-ext.woff2"), include_bytes!("../fonts/JetBrainsMono-Bold-latin-ext.woff2")];
+const GEIST: &[u8] = include_bytes!("../fonts/GeistMono-latin.woff2");
+const GEIST_EXT: &[u8] = include_bytes!("../fonts/GeistMono-latin-ext.woff2");
 const SYMBOLS: &[u8] = include_bytes!("../../desktop/src/fonts/SymbolsNerdFontMono-Regular.ttf");
+const PXPLUS: &[u8] = include_bytes!("../../desktop/src/fonts/PxPlus_IBM_VGA_8x16.ttf");
+
+/// Las familias que trae el exe (ver arriba).
+pub const EMBEDDED_FAMILIES: [&str; 4] = ["JetBrains Mono", "Geist Mono", "PxPlus IBM VGA 8x16", "Symbols Nerd Font Mono"];
 
 #[derive(Clone)]
 struct Embedded {
-    /// JetBrains Mono (latin, regular y negrita) y Symbols Nerd Font Mono.
+    /// JetBrains Mono y Geist Mono (latin), PxPlus y Symbols Nerd Font Mono.
     main: IDWriteFontCollection,
-    /// JetBrains Mono latin-ext: la misma familia en otra coleccion (en una sola, DirectWrite se
-    /// quedaria con un archivo por peso y el otro rango no se veria). Va de respaldo de la principal.
+    /// JetBrains Mono y Geist Mono latin-ext: las mismas familias en otra coleccion (en una sola,
+    /// DirectWrite se quedaria con un archivo por peso y el otro rango no se veria). Va de respaldo
+    /// de la principal.
     ext: Option<IDWriteFontCollection>,
 }
 
@@ -1501,14 +1519,16 @@ unsafe fn embedded(dw: &IDWriteFactory2) -> Option<Embedded> {
         let set = builder.CreateFontSet().ok()?;
         f5.CreateFontCollectionFromFontSet(&set).ok()?.cast().ok()
     };
-    let mut main: Vec<IDWriteFontFile> = JBM.iter().filter_map(|b| woff2(b)).collect();
-    // Los iconos (2,6 MB) se leen de los bytes del exe, sin copiarlos: el dueño es la fabrica,
-    // que vive todo el programa.
+    let mut main: Vec<IDWriteFontFile> = JBM.iter().chain([&GEIST]).filter_map(|b| woff2(b)).collect();
+    // Los ttf (los iconos son 2,6 MB) se leen de los bytes del exe, sin copiarlos: el dueño es la
+    // fabrica, que vive todo el programa.
     let owner: windows::core::IUnknown = f5.cast().ok()?;
-    if let Ok(f) = loader.CreateInMemoryFontFileReference(&f5, SYMBOLS.as_ptr() as *const _, SYMBOLS.len() as u32, &owner) {
-        main.push(f);
+    for ttf in [SYMBOLS, PXPLUS] {
+        if let Ok(f) = loader.CreateInMemoryFontFileReference(&f5, ttf.as_ptr() as *const _, ttf.len() as u32, &owner) {
+            main.push(f);
+        }
     }
-    let ext: Vec<IDWriteFontFile> = JBM_EXT.iter().filter_map(|b| woff2(b)).collect();
+    let ext: Vec<IDWriteFontFile> = JBM_EXT.iter().chain([&GEIST_EXT]).filter_map(|b| woff2(b)).collect();
     Some(Embedded { main: collection(&main)?, ext: collection(&ext) })
 }
 

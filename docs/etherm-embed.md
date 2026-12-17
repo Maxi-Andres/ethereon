@@ -46,6 +46,8 @@ Ethereon → Etherm (stdin):
 | `bounds` | `id`, `rect` | move / resize (coalesce: only the last per id per tick matters) |
 | `visible` | `id`, `visible` | show / hide (tab switched away, workspace member hidden) |
 | `holes` | `id`, `rects` [[x,y,w,h]...] (parent client coords) | Ethereon overlays covering the pane: exclude them with `SetWindowRgn` so the webview shows through. Empty list = whole pane |
+| `shape` | `id`, `radius` (physical px, 0 = square) | inner corner radius of the card holding the pane: the window region gets rounded corners so the card's border shows. Ethereon reads it from the closest `.card` (`border-radius` minus `border-width`) |
+| `theme` | `colors` {`bg`,`fg`,`cursor`,`selection`,`dim`,`accent`,`ansi` [16]} or null | Ethereon's current terminal colors, opaque hex (`selection` may be `#rrggbbaa`). Applied to every pane whose effective config follows Ethereon (`config::follows_ethereon`: preset `modern`/`ethereon`/none with no own scheme, or scheme `ethereon-neovim`, and no `scheme_light`); a profile that picks another scheme keeps it. Sent after `keys` at start and whenever the theme changes; null = back to each pane's own colors |
 | `focus` | `id` | give keyboard focus to the pane |
 | `blur` | — | Ethereon took focus back (webview); stop drawing the focused cursor. Ignored by the pane that holds the keyboard focus again by the time it arrives |
 | `input` | `id`, `text` | type text into the pane's shell (snippets, paste from Ethereon) |
@@ -238,8 +240,6 @@ opens a separate Etherm window any more: the tray item, the Open button, "Keep E
 - The `focus` op and Windows restoring focus were not verified on screen: the test window is never
   active, so Ethereon never sends `focus`. Click-to-focus was verified (posted click → `focus` event
   → the pane becomes active).
-- The card's rounded corners are square under the pane (the child window is a rectangle).
-- Etherm's background is its own theme's, not Ethereon's `--term-bg`.
 - No dimming of Etherm panes behind scrims.
 - A move-pane chord whose modifiers are released before the webview takes focus commits on the next
   mouse move or key, not on release.

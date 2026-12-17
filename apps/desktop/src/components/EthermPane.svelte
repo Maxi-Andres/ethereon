@@ -192,9 +192,10 @@
 </div>
 
 <style>
+  /* El mismo margen que TermPane: las dos pestañas tienen que verse iguales. */
   .pane {
     height: 100%;
-    padding: 12px;
+    padding: 6px;
   }
   /* Sin relleno: Etherm dibuja el suyo, su ventana va justo adentro del borde. */
   .term {

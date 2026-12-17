@@ -96,12 +96,29 @@ pub enum Op {
     Bounds { id: u64, rect: Rect },
     Visible { id: u64, visible: bool },
     Holes { id: u64, rects: Vec<Rect> },
+    /// El radio de las esquinas de la tarjeta del panel, en pixeles fisicos (0: rectas).
+    Shape { id: u64, radius: f64 },
     Focus { id: u64 },
     Blur,
     Input { id: u64, text: String },
     Keys { chords: Vec<String> },
     Close { id: u64 },
+    /// Los colores del tema de Ethereon para todos los paneles; `None`: los de `etherm.toml`.
+    Theme { colors: Option<Colors> },
     Quit,
+}
+
+/// Los colores de un tema, como los lee la interfaz: `#rrggbb` (la seleccion puede ser
+/// `#rrggbbaa`). Etherm los valida.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Colors {
+    pub bg: String,
+    pub fg: String,
+    pub cursor: String,
+    pub selection: String,
+    pub dim: String,
+    pub accent: String,
+    pub ansi: Vec<String>,
 }
 
 impl Op {
@@ -255,6 +272,8 @@ pub struct Embeds {
     /// Los que se mudaron a otra ventana (`etherm_pane_handoff`) y esa todavia no tomo.
     pending: Mutex<HashSet<u64>>,
     keys: Mutex<Vec<String>>,
+    /// El tema que va a Etherm (ver `etherm_theme`), tambien al que arranque despues.
+    theme: Mutex<Option<Colors>>,
     /// El proceso de la shell de cada panel (evento "shell"), para `busy`.
     shells: Mutex<HashMap<u64, u32>>,
     gen: AtomicU64,
@@ -336,7 +355,7 @@ fn hwnd_of(_: &tauri::WebviewWindow) -> Result<u64, String> {
     Err("Etherm only runs on Windows".into())
 }
 
-fn spawn(app: &AppHandle, hwnd: u64, gen: u64, keys: Vec<String>) -> Result<Host, String> {
+fn spawn(app: &AppHandle, hwnd: u64, gen: u64, keys: Vec<String>, theme: Option<Colors>) -> Result<Host, String> {
     let exe = path().ok_or("Etherm is not installed")?;
     let mut c = command(&exe);
     c.arg("--embed").arg(hwnd.to_string()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
@@ -398,6 +417,9 @@ fn spawn(app: &AppHandle, hwnd: u64, gen: u64, keys: Vec<String>) -> Result<Host
     });
     let host = Host { tx, child: Arc::new(Mutex::new(child)), gen };
     host.send(&Op::Keys { chords: keys });
+    if theme.is_some() {
+        host.send(&Op::Theme { colors: theme });
+    }
     Ok(host)
 }
 
@@ -415,7 +437,7 @@ fn ensure<'a>(app: &AppHandle, st: &'a Embeds, hwnd: u64) -> Result<std::sync::M
     }
     if host.is_none() {
         let gen = st.gen.fetch_add(1, Ordering::SeqCst) + 1;
-        *host = Some(spawn(app, hwnd, gen, st.keys.lock().unwrap().clone())?);
+        *host = Some(spawn(app, hwnd, gen, st.keys.lock().unwrap().clone(), st.theme.lock().unwrap().clone())?);
     }
     Ok(host)
 }
@@ -558,6 +580,12 @@ pub fn etherm_pane_holes(app: AppHandle, window: tauri::WebviewWindow, id: u64, 
     app.state::<Embeds>().send_owned(window.label(), id, &Op::Holes { id, rects });
 }
 
+/// Las esquinas redondeadas de la tarjeta del panel: Etherm recorta su ventana para no taparlas.
+#[tauri::command]
+pub fn etherm_pane_shape(app: AppHandle, window: tauri::WebviewWindow, id: u64, radius: f64) {
+    app.state::<Embeds>().send_owned(window.label(), id, &Op::Shape { id, radius });
+}
+
 #[tauri::command]
 pub fn etherm_pane_focus(app: AppHandle, window: tauri::WebviewWindow, id: u64) {
     app.state::<Embeds>().send_owned(window.label(), id, &Op::Focus { id });
@@ -625,9 +653,43 @@ pub fn etherm_keys(app: AppHandle, chords: Vec<String>) {
     st.send(&Op::Keys { chords });
 }
 
+/// Los colores del tema de Ethereon para las pestañas de Etherm (`None`: los suyos). Van al
+/// Etherm abierto y al que arranque despues.
+#[tauri::command]
+pub fn etherm_theme(app: AppHandle, colors: Option<Colors>) {
+    let st = app.state::<Embeds>();
+    {
+        let mut theme = st.theme.lock().unwrap();
+        if *theme == colors {
+            return;
+        }
+        *theme = colors.clone();
+    }
+    st.send(&Op::Theme { colors });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn theme_is_the_shape_etherm_reads() {
+        let colors = Colors {
+            bg: "#101010".into(),
+            fg: "#e0e0e0".into(),
+            cursor: "#ffffff".into(),
+            selection: "#ffffff80".into(),
+            dim: "#808080".into(),
+            accent: "#8a7cff".into(),
+            ansi: vec!["#000000".into(); 16],
+        };
+        let v: serde_json::Value = serde_json::from_str(&Op::Theme { colors: Some(colors) }.line()).unwrap();
+        assert_eq!(v["op"], "theme");
+        assert_eq!(v["colors"]["selection"], "#ffffff80");
+        assert_eq!(v["colors"]["ansi"].as_array().unwrap().len(), 16);
+        let v: serde_json::Value = serde_json::from_str(&Op::Theme { colors: None }.line()).unwrap();
+        assert!(v["colors"].is_null());
+    }
 
     #[test]
     fn ops_are_json_lines() {

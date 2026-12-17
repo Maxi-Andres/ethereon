@@ -35,7 +35,7 @@ use std::time::Instant;
 use serde::{Deserialize, Deserializer, Serialize};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WAIT_OBJECT_0, WPARAM};
-use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, HRGN, RGN_DIFF};
+use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, HRGN, RGN_DIFF};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{CreateWaitableTimerExW, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE, TIMER_ALL_ACCESS};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, GetKeyState, SetFocus, VK_DOWN, VK_LEFT, VK_LWIN, VK_RIGHT, VK_RWIN, VK_UP};
@@ -145,7 +145,60 @@ pub enum Op {
         #[serde(default = "yes")]
         visible: bool,
     },
+    /// El radio de las esquinas de la tarjeta de Ethereon donde va el panel (pixeles fisicos; 0,
+    /// rectas): la ventana se recorta para no tapar sus esquinas redondeadas.
+    Shape {
+        id: u64,
+        #[serde(default)]
+        radius: f64,
+    },
+    /// Los colores del tema de Ethereon para todos los paneles (los de ahora y los que se abran);
+    /// sin `colors`, cada panel vuelve a los de su `etherm.toml`.
+    Theme {
+        #[serde(default)]
+        colors: Option<Colors>,
+    },
     Quit,
+}
+
+/// Los colores de un tema de Ethereon: `#rrggbb`, salvo `selection`, que puede ser translucida
+/// (`#rrggbbaa`, encima del fondo, como la dibuja Ethereon).
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+pub struct Colors {
+    pub bg: String,
+    pub fg: String,
+    pub cursor: String,
+    pub selection: String,
+    pub dim: String,
+    pub accent: String,
+    pub ansi: Vec<String>,
+}
+
+impl Colors {
+    /// Como paleta de Etherm. Error si falta un color o alguno no se entiende.
+    pub fn palette(&self) -> Result<config::Palette, String> {
+        let c = |name: &str, v: &str| config::schemes::hex(v).ok_or(format!("theme: bad color {name} {v:?}"));
+        if self.ansi.len() != 16 {
+            return Err(format!("theme: ansi needs 16 colors, got {}", self.ansi.len()));
+        }
+        let bg = c("bg", &self.bg)?;
+        let mut ansi = [0u32; 16];
+        for (i, v) in self.ansi.iter().enumerate() {
+            ansi[i] = c("ansi", v)?;
+        }
+        // Claro u oscuro por el brillo del fondo (los menus de Windows y el subrayado lo usan).
+        let lum = |v: u32| 0.2126 * ((v >> 16) & 255) as f32 + 0.7152 * ((v >> 8) & 255) as f32 + 0.0722 * (v & 255) as f32;
+        Ok(config::Palette {
+            bg,
+            fg: c("fg", &self.fg)?,
+            cursor: c("cursor", &self.cursor)?,
+            selection: config::schemes::selection_from(bg, &self.selection).ok_or(format!("theme: bad color selection {:?}", self.selection))?,
+            dim: c("dim", &self.dim)?,
+            accent: c("accent", &self.accent)?,
+            ansi,
+            light: lum(bg) > 140.0,
+        })
+    }
 }
 
 /// Un evento para Ethereon (stdout).
@@ -420,6 +473,8 @@ struct Rec {
     hwnd: HWND,
     rect: Rect,
     holes: Vec<Rect>,
+    /// El radio de las esquinas (`shape`), en pixeles fisicos.
+    radius: i32,
 }
 
 struct Host {
@@ -430,6 +485,8 @@ struct Host {
     base: Option<render::Prepared>,
     prep: Option<std::thread::JoinHandle<Result<render::Prepared, String>>>,
     panes: HashMap<u64, Rec>,
+    /// El tema de Ethereon (op `theme`) para los paneles; `None`: el de `etherm.toml`.
+    theme: Option<config::Palette>,
 }
 
 thread_local! {
@@ -491,15 +548,17 @@ unsafe fn pane_window(parent: HWND, r: Rect) -> Result<HWND, String> {
         .map_err(|e| format!("Could not create the pane window: {e}"))
 }
 
-/// Los agujeros de Ethereon (coordenadas de su ventana) como region de la ventana del panel.
-fn apply_region(hwnd: HWND, rect: Rect, holes: &[Rect]) {
+/// La region de la ventana del panel: sus esquinas redondeadas (`radius`) sin los agujeros de
+/// Ethereon (coordenadas de su ventana).
+fn apply_region(hwnd: HWND, rect: Rect, holes: &[Rect], radius: i32) {
     unsafe {
         let cut: Vec<&Rect> = holes.iter().filter(|h| h.w > 0 && h.h > 0 && h.x < rect.x + rect.w && h.x + h.w > rect.x && h.y < rect.y + rect.h && h.y + h.h > rect.y).collect();
-        if cut.is_empty() {
+        if cut.is_empty() && radius <= 0 {
             SetWindowRgn(hwnd, None, true);
             return;
         }
-        let rgn = CreateRectRgn(0, 0, rect.w.max(1), rect.h.max(1));
+        // CreateRoundRectRgn no incluye el borde derecho ni el de abajo: +1. Pide el diametro.
+        let rgn = if radius > 0 { CreateRoundRectRgn(0, 0, rect.w.max(1) + 1, rect.h.max(1) + 1, radius * 2, radius * 2) } else { CreateRectRgn(0, 0, rect.w.max(1), rect.h.max(1)) };
         for h in cut {
             let hole = CreateRectRgn(h.x - rect.x, h.y - rect.y, h.x - rect.x + h.w, h.y - rect.y + h.h);
             CombineRgn(Some(rgn), Some(rgn), Some(hole), RGN_DIFF);
@@ -547,10 +606,16 @@ fn open(id: u64, shell: Option<String>, cwd: Option<String>, rect: Rect, visible
     if own.as_ref().unwrap_or(&cfg).startup.load_time {
         crate::pty::timed(&mut shell, asked);
     }
-    let style = match &own {
+    let mut style = match &own {
         Some(c) => config::resolve_with(&config::presets::Env::from_env(), c.clone()).style,
         None => base.clone(),
     };
+    let theme = with_host(|h| h.theme.clone()).flatten();
+    if let Some(p) = &theme {
+        if config::follows_ethereon(own.as_ref().unwrap_or(&cfg)) {
+            style.palette = p.clone();
+        }
+    }
     let dpi = unsafe { crate::window_dpi(parent) };
     let hwnd = unsafe { pane_window(parent, rect)? };
     let renderer = with_host(|h| h.base.as_mut().map(|b| b.attach_shared(hwnd, &crate::scaled(&style, 0), dpi))).flatten();
@@ -652,6 +717,7 @@ fn open(id: u64, shell: Option<String>, cwd: Option<String>, rect: Rect, visible
         drawer: None,
         palette: None,
         profile_styles: HashMap::new(),
+        theme,
         look_profile: None,
         dropdown: false,
         comparing: false,
@@ -660,7 +726,7 @@ fn open(id: u64, shell: Option<String>, cwd: Option<String>, rect: Rect, visible
     };
     let app = Rc::new(RefCell::new(app));
     crate::set_app(hwnd, Some(app.clone()));
-    with_host(|h| h.panes.insert(id, Rec { app: app.clone(), hwnd, rect, holes: Vec::new() }));
+    with_host(|h| h.panes.insert(id, Rec { app: app.clone(), hwnd, rect, holes: Vec::new(), radius: 0 }));
     if let Ok(mut a) = app.try_borrow_mut() {
         // El aspecto del perfil (si tiene opciones propias) y el primer cuadro.
         a.publish_look(false);
@@ -716,10 +782,10 @@ fn give_focus(id: u64, hwnd: HWND) {
 }
 
 fn bounds(id: u64, rect: Rect) -> Result<(), String> {
-    let holes = with_host(|h| {
+    let (holes, radius) = with_host(|h| {
         h.panes.get_mut(&id).map(|r| {
             r.rect = rect;
-            r.holes.clone()
+            (r.holes.clone(), r.radius)
         })
     })
     .flatten()
@@ -728,7 +794,7 @@ fn bounds(id: u64, rect: Rect) -> Result<(), String> {
     unsafe {
         let _ = SetWindowPos(hwnd, None, rect.x, rect.y, rect.w.max(1), rect.h.max(1), SWP_NOZORDER | SWP_NOACTIVATE);
     }
-    apply_region(hwnd, rect, &holes);
+    apply_region(hwnd, rect, &holes, radius);
     // Los hijos no reciben WM_DPICHANGED: la escala se mira con cada cambio.
     with_pane(id, |a| a.embed_dpi());
     Ok(())
@@ -752,16 +818,48 @@ fn visible(id: u64, visible: bool) -> Result<(), String> {
 }
 
 fn holes(id: u64, rects: Vec<Rect>) -> Result<(), String> {
-    let rect = with_host(|h| {
+    let (rect, radius) = with_host(|h| {
         h.panes.get_mut(&id).map(|r| {
             r.holes = rects.clone();
-            r.rect
+            (r.rect, r.radius)
         })
     })
     .flatten()
     .ok_or_else(|| format!("no pane {id}"))?;
     if let Some(hwnd) = hwnd_of(id) {
-        apply_region(hwnd, rect, &rects);
+        apply_region(hwnd, rect, &rects, radius);
+    }
+    Ok(())
+}
+
+fn shape(id: u64, radius: f64) -> Result<(), String> {
+    let radius = radius.round().max(0.0) as i32;
+    let (rect, holes) = with_host(|h| {
+        h.panes.get_mut(&id).map(|r| {
+            r.radius = radius;
+            (r.rect, r.holes.clone())
+        })
+    })
+    .flatten()
+    .ok_or_else(|| format!("no pane {id}"))?;
+    if let Some(hwnd) = hwnd_of(id) {
+        apply_region(hwnd, rect, &holes, radius);
+    }
+    Ok(())
+}
+
+/// `theme`: guarda los colores para los paneles que se abran y se los pone a los abiertos.
+fn set_theme(colors: Option<Colors>) -> Result<(), String> {
+    let theme = colors.map(|c| c.palette()).transpose()?;
+    let apps: Vec<Rc<RefCell<App>>> = with_host(|h| {
+        h.theme = theme.clone();
+        h.panes.values().map(|r| r.app.clone()).collect()
+    })
+    .unwrap_or_default();
+    for app in apps {
+        if let Ok(mut a) = app.try_borrow_mut() {
+            a.set_theme(theme.clone());
+        }
     }
     Ok(())
 }
@@ -950,6 +1048,8 @@ fn handle(op: Op) {
             Ok(())
         }
         Op::Reparent { id, parent, rect, visible } => reparent(id, parent, rect, visible).map_err(|e| (Some(id), e)),
+        Op::Theme { colors } => set_theme(colors).map_err(|e| (None, e)),
+        Op::Shape { id, radius } => shape(id, radius).map_err(|e| (Some(id), e)),
         Op::Quit => {
             quit();
             Ok(())
@@ -1051,7 +1151,7 @@ pub fn run(parent: u64, loading: Option<std::thread::JoinHandle<config::Loaded>>
         RegisterClassExW(&class);
         let host = CreateWindowExW(WINDOW_EX_STYLE(0), w!("EthermEmbedHost"), PCWSTR::null(), WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(hinst), None).map_err(|e| format!("Could not create the host window: {e}"))?;
         HOST_HWND.store(host.0 as isize, Ordering::Release);
-        HOST.with(|h| *h.borrow_mut() = Some(Host { hwnd: host, parent, base: None, prep: Some(prep), panes: HashMap::new() }));
+        HOST.with(|h| *h.borrow_mut() = Some(Host { hwnd: host, parent, base: None, prep: Some(prep), panes: HashMap::new(), theme: None }));
     }
     start_io();
     emit(Ev::Hello { version: env!("CARGO_PKG_VERSION").to_string() });
@@ -1163,6 +1263,25 @@ mod tests {
         assert_eq!(parse(r#"{"op":"close","id":3}"#).unwrap(), Op::Close { id: 3 });
         assert_eq!(parse(r#"{"op":"reparent","id":3,"parent":99,"rect":[0,0,100,50]}"#).unwrap(), Op::Reparent { id: 3, parent: 99, rect: r(0, 0, 100, 50), visible: true });
         assert_eq!(parse(r#"{"op":"quit"}"#).unwrap(), Op::Quit);
+        assert_eq!(parse(r#"{"op":"theme"}"#).unwrap(), Op::Theme { colors: None });
+        assert_eq!(parse(r#"{"op":"shape","id":4,"radius":11.5}"#).unwrap(), Op::Shape { id: 4, radius: 11.5 });
+        let ansi: Vec<String> = (0..16).map(|i| format!("#0000{i:02x}")).collect();
+        let line = format!(
+            r##"{{"op":"theme","colors":{{"bg":"#101010","fg":"#e0e0e0","cursor":"#ffffff","selection":"#ffffff80","dim":"#808080","accent":"#8a7cff","ansi":{}}}}}"##,
+            serde_json::to_string(&ansi).unwrap()
+        );
+        let Op::Theme { colors: Some(c) } = parse(&line).unwrap() else { panic!("no theme") };
+        let p = c.palette().unwrap();
+        assert_eq!((p.bg, p.fg, p.accent, p.ansi[15]), (0x101010, 0xe0e0e0, 0x8a7cff, 0x00000f));
+        assert!(!p.light);
+        // La seleccion translucida queda entre el fondo y el blanco.
+        assert!(p.selection > 0x101010 && p.selection < 0xffffff);
+        let mut bad = c.clone();
+        bad.ansi.pop();
+        assert!(bad.palette().is_err());
+        let mut bad = c;
+        bad.fg = "rojo".into();
+        assert!(bad.palette().is_err());
         // Campos de mas: se ignoran.
         assert_eq!(parse(r#"{"op":"focus","id":3,"extra":1}"#).unwrap(), Op::Focus { id: 3 });
     }

@@ -276,6 +276,21 @@ pub fn effective(cfg: &Config, profile: &str) -> Config {
     out
 }
 
+/// Adentro de Ethereon, esta config toma los colores del tema de Ethereon (op `theme`): si no
+/// eligio un esquema propio. El de Ethereon (`ethereon-neovim`) o `auto` con los presets que no son
+/// un look propio (modern, ethereon, none) siguen a Ethereon; otro esquema, un esquema claro o los
+/// presets athanor y Dark+ quedan con los suyos.
+pub fn follows_ethereon(cfg: &Config) -> bool {
+    use sections::appearance::Preset;
+    if !cfg.appearance.scheme_light.is_empty() {
+        return false;
+    }
+    match &cfg.appearance.scheme {
+        Auto::Set(s) => s == "ethereon-neovim",
+        Auto::Preset => matches!(cfg.appearance.preset, Preset::Modern | Preset::Ethereon | Preset::NoPreset),
+    }
+}
+
 /// El perfil pisa alguna opcion (si no, sus pestañas usan el estilo de la ventana tal cual).
 pub fn has_overrides(cfg: &Config, profile: &str) -> bool {
     let Some(p) = cfg.profile_defs.profile.get(profile) else { return false };
@@ -304,6 +319,24 @@ fn apply_overrides(cfg: &mut Config, prefix: &str, v: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_configs_without_their_own_scheme_follow_ethereon() {
+        let f = |toml: &str| {
+            let (c, issues) = file::parse(toml);
+            assert!(issues.is_empty(), "{toml}: {issues:?}");
+            follows_ethereon(&c)
+        };
+        // De fabrica, el preset Ethereon con su esquema (lo que escribe Settings) o sin esquema.
+        assert!(f(""));
+        assert!(f("[appearance]\npreset = \"ethereon\"\nscheme = \"ethereon-neovim\"\n"));
+        assert!(f("[appearance]\npreset = \"none\"\n"));
+        // Un esquema elegido o un look propio quedan con los suyos.
+        assert!(!f("[appearance]\nscheme = \"dark-plus\"\n"));
+        assert!(!f("[appearance]\npreset = \"athanor\"\n"));
+        assert!(!f("[appearance]\npreset = \"dark-plus\"\n"));
+        assert!(!f("[appearance]\nscheme_light = \"dark-plus\"\n"));
+    }
 
     fn dir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("etherm-test-cfg-{name}-{}", std::process::id()));

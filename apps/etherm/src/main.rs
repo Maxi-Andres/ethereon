@@ -251,6 +251,9 @@ struct App {
     palette: Option<Box<palette::CommandPalette>>,
     /// El estilo de los perfiles con opciones propias (`[profile.lab.appearance]`), por id.
     profile_styles: std::collections::HashMap<String, Style>,
+    /// Los colores del tema de Ethereon (panel de embed, op `theme`): los usan los perfiles que no
+    /// eligieron un esquema propio (`config::follows_ethereon`). `None`: los de Etherm.
+    theme: Option<config::Palette>,
     /// El perfil cuya apariencia (`[appearance]`, `[cursor]`) esta publicada en view.rs; `None`,
     /// la de la ventana.
     look_profile: Option<String>,
@@ -782,6 +785,18 @@ impl App {
     /// El estilo de un perfil: el de la ventana, o el suyo si tiene opciones propias
     /// (`[profile.lab.appearance] scheme = ...`).
     fn style_for(&mut self, profile: &str) -> Style {
+        let mut s = self.own_style_for(profile);
+        if let Some(p) = self.theme.clone() {
+            let follows = if config::has_overrides(&self.cfg, profile) { config::follows_ethereon(&config::effective(&self.cfg, profile)) } else { config::follows_ethereon(&self.cfg) };
+            if follows {
+                s.palette = p;
+            }
+        }
+        s
+    }
+
+    /// El estilo de `etherm.toml` (el del perfil, si tiene opciones propias), sin el tema de Ethereon.
+    fn own_style_for(&mut self, profile: &str) -> Style {
         if !config::has_overrides(&self.cfg, profile) {
             return self.base.clone();
         }
@@ -791,6 +806,14 @@ impl App {
         let l = config::resolve_with(&config::presets::Env::from_env(), config::effective(&self.cfg, profile));
         self.profile_styles.insert(profile.to_string(), l.style.clone());
         l.style
+    }
+
+    /// Panel de embed: los colores del tema de Ethereon (`None`: vuelven los de Etherm).
+    fn set_theme(&mut self, theme: Option<config::Palette>) {
+        if self.theme != theme {
+            self.theme = theme;
+            self.sync_style(true);
+        }
     }
 
     /// Pone el estilo de la pestaña que se ve (y la paleta de cada pestaña). `force`: cambio la
@@ -2683,6 +2706,7 @@ fn run() -> Result<(), String> {
         drawer: None,
         palette: None,
         profile_styles: std::collections::HashMap::new(),
+        theme: None,
         look_profile,
         dropdown: false,
         comparing: false,

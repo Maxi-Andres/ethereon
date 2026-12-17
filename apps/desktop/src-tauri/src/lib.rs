@@ -485,6 +485,8 @@ pub fn run() {
             etherm::etherm_pane_input,
             etherm::etherm_pane_close,
             etherm::etherm_keys,
+            etherm::etherm_theme,
+            etherm::etherm_pane_shape,
             fonts::system_fonts,
             fonts::wt_font,
             hotkey::take_open_here,

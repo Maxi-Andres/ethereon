@@ -8,11 +8,12 @@
 // Tambien: reparte los avisos de Etherm a cada panel, corre los atajos que Etherm devuelve,
 // le pasa la lista de esos atajos (de Settings) y le avisa cuando el foco vuelve a la interfaz.
 import { listen } from "@tauri-apps/api/event";
-import { api, errText, type EthermEvent, type EthermRect } from "./api";
+import { api, errText, type EthermColors, type EthermEvent, type EthermRect } from "./api";
 import { onOverlays, overlayRect, overlays } from "./overlay";
 import { prefs } from "./prefs.svelte";
 import { movingPane, runChord } from "./shortcuts";
 import { app, hasEtherm, toast, type TermTab } from "./state.svelte";
+import { cssVar } from "./themes";
 
 interface Pane {
   id: number;
@@ -22,7 +23,7 @@ interface Pane {
   on: (e: EthermEvent) => void;
   owner: symbol | null;
   /** Lo ultimo que se mando (para no repetir). */
-  sent: { rect: string; visible: boolean; holes: string };
+  sent: { rect: string; visible: boolean; holes: string; radius: number };
   /** Mediciones seguidas en que se veria pero sigue oculto (ver `SHOW_AFTER`). */
   pending: number;
   closeTimer?: ReturnType<typeof setTimeout>;
@@ -76,6 +77,16 @@ function holesOf(el: HTMLElement): EthermRect[] {
 const SHOW_AFTER = 2;
 
 /** Mide cada panel y manda lo que cambio. Devuelve si mando algo. */
+/** El radio de las esquinas de adentro de la tarjeta donde va el panel (su borde redondeado
+ *  menos el grosor del borde), en pixeles fisicos. 0 sin tarjeta (en un mosaico). */
+function radiusOf(el: HTMLElement): number {
+  const card = el.closest(".card");
+  if (!card) return 0;
+  const s = getComputedStyle(card);
+  const r = parseFloat(s.borderTopLeftRadius) - parseFloat(s.borderTopWidth);
+  return r > 0 ? Math.round(r * (devicePixelRatio || 1) * 10) / 10 : 0;
+}
+
 function sync(): boolean {
   let any = false;
   for (const p of panes.values()) {
@@ -87,6 +98,12 @@ function sync(): boolean {
       if (rk !== p.sent.rect) {
         p.sent.rect = rk;
         api.ethermPaneBounds(p.id, rect).catch(() => {});
+        any = true;
+      }
+      const radius = radiusOf(p.el);
+      if (radius !== p.sent.radius) {
+        p.sent.radius = radius;
+        api.ethermPaneShape(p.id, radius).catch(() => {});
         any = true;
       }
       const holes = holesOf(p.el);
@@ -144,6 +161,7 @@ export function claim(
     // El lugar es otro: se vuelve a mandar todo.
     p.sent.rect = "";
     p.sent.holes = "";
+    p.sent.radius = -1;
   } else {
     panes.set(id, {
       id,
@@ -151,7 +169,7 @@ export function claim(
       shown,
       on,
       owner,
-      sent: { rect: sent ? sent.rect.join(",") : "", visible: sent?.visible ?? false, holes: "[]" },
+      sent: { rect: sent ? sent.rect.join(",") : "", visible: sent?.visible ?? false, holes: "[]", radius: -1 },
       pending: 0,
     });
   }
@@ -239,6 +257,80 @@ function clickedOutside() {
 
 let started = false;
 let lastKeys = "";
+let lastTheme = "";
+
+// ---- el tema
+
+let ctx: CanvasRenderingContext2D | null = null;
+
+/** Un color CSS cualquiera (rgba, color-mix, un nombre) en bytes [r, g, b, a], dibujado sobre
+ *  `under` (opaco) o sobre nada (con su transparencia). null si no se entiende. */
+function pixel(css: string, under?: string): number[] | null {
+  if (!css) return null;
+  ctx ??= Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
+  if (!ctx) return null;
+  ctx.clearRect(0, 0, 1, 1);
+  if (under) {
+    ctx.fillStyle = "#000";
+    ctx.fillStyle = under;
+    ctx.fillRect(0, 0, 1, 1);
+  }
+  // Uno que no se entiende deja el anterior: con dos centinelas distintos se nota.
+  ctx.fillStyle = "#010203";
+  ctx.fillStyle = css;
+  const a = ctx.fillStyle;
+  ctx.fillStyle = "#030201";
+  ctx.fillStyle = css;
+  if (ctx.fillStyle !== a) return null;
+  ctx.fillRect(0, 0, 1, 1);
+  return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+}
+
+/** Los 16 colores de xterm.js de fabrica (Tango): los usan los temas sin `--term-ansi`. */
+const XTERM_ANSI = "#2e3436 #cc0000 #4e9a06 #c4a000 #3465a4 #75507b #06989a #d3d7cf #555753 #ef2929 #8ae234 #fce94f #729fcf #ad7fa8 #34e2e2 #eeeeec";
+
+const hex = (p: number[], alpha = false) =>
+  "#" + (alpha ? p : p.slice(0, 3)).map((v) => v.toString(16).padStart(2, "0")).join("");
+
+/** Los colores de la terminal del tema de ahora, como los dibuja xterm. Un fondo translucido
+ *  (Haze, con el vidrio de atras) se mezcla sobre el de la ventana: Etherm no ve lo de atras. */
+export function themeColors(): EthermColors | null {
+  const win = pixel(cssVar("--bg"));
+  if (!win) return null;
+  const under = hex(win);
+  const bgPx = pixel(cssVar("--term-bg"), under);
+  if (!bgPx) return null;
+  const bg = hex(bgPx);
+  const solid = (name: string) => {
+    const p = pixel(cssVar(name), bg);
+    return p ? hex(p) : null;
+  };
+  let list = cssVar("--term-ansi").split(/\s+/).filter(Boolean);
+  if (list.length !== 16) list = XTERM_ANSI.split(" ");
+  const ansi = list.map((c) => {
+    const p = pixel(c, bg);
+    return p ? hex(p) : null;
+  });
+  const sel = pixel(cssVar("--term-selection"));
+  const fg = solid("--term-fg");
+  const cursor = solid("--term-cursor") ?? fg;
+  const dim = solid("--text-3");
+  const accent = solid("--accent");
+  if (!fg || !cursor || !dim || !accent || !sel || ansi.length !== 16 || ansi.some((c) => !c)) return null;
+  return { bg, fg, cursor, selection: hex(sel, true), dim, accent, ansi: ansi as string[] };
+}
+
+/** Le manda a Etherm los colores del tema si cambiaron (al arrancar y al cambiar de tema). */
+function syncTheme() {
+  const c = themeColors();
+  const k = JSON.stringify(c);
+  if (!c || k === lastTheme) return;
+  lastTheme = k;
+  hasEtherm().then((ok) => {
+    if (ok) api.ethermTheme(c).catch(() => {});
+  });
+}
+
 function init() {
   if (started) return;
   started = true;
@@ -286,6 +378,20 @@ function init() {
       for (const t of app.terms) void [t.layout, t.focus, t.activeMember, t.members?.length];
       kick();
     });
+    // El tema: cambia escribiendo variables en <html> o <body> (themes.ts). Se lee despues de
+    // que el navegador aplico el estilo.
+    syncTheme();
+    let themeQueued = false;
+    const onStyle = () => {
+      if (themeQueued) return;
+      themeQueued = true;
+      requestAnimationFrame(() => {
+        themeQueued = false;
+        syncTheme();
+      });
+    };
+    const mo = new MutationObserver(onStyle);
+    for (const el of [document.documentElement, document.body]) mo.observe(el, { attributes: true, attributeFilter: ["style", "class", "data-theme"] });
     // Los atajos que Etherm devuelve en vez de usarlos.
     $effect(() => {
       const c = forwardedChords();

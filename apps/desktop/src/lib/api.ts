@@ -504,13 +504,27 @@ export const api = {
   ethermPaneBounds: (id: number, rect: EthermRect) => invoke<void>("etherm_pane_bounds", { id, rect }),
   ethermPaneVisible: (id: number, visible: boolean) => invoke<void>("etherm_pane_visible", { id, visible }),
   ethermPaneHoles: (id: number, rects: EthermRect[]) => invoke<void>("etherm_pane_holes", { id, rects }),
+  ethermPaneShape: (id: number, radius: number) => invoke<void>("etherm_pane_shape", { id, radius }),
   ethermPaneFocus: (id: number) => invoke<void>("etherm_pane_focus", { id }),
   ethermPaneBlur: () => invoke<void>("etherm_pane_blur"),
   ethermWebviewFocus: () => invoke<void>("etherm_webview_focus"),
   ethermPaneInput: (id: number, text: string) => invoke<void>("etherm_pane_input", { id, text }),
   ethermPaneClose: (id: number) => invoke<void>("etherm_pane_close", { id }),
   ethermKeys: (chords: string[]) => invoke<void>("etherm_keys", { chords }),
+  /** Los colores del tema para las pestañas de Etherm (`null`: los de Etherm). */
+  ethermTheme: (colors: EthermColors | null) => invoke<void>("etherm_theme", { colors }),
 };
+
+/** Los colores de un tema para Etherm: `#rrggbb` (la seleccion, `#rrggbbaa`). */
+export interface EthermColors {
+  bg: string;
+  fg: string;
+  cursor: string;
+  selection: string;
+  dim: string;
+  accent: string;
+  ansi: string[];
+}
 
 export type EthermRect = [number, number, number, number];
 

@@ -583,7 +583,7 @@ fn open(id: u64, shell: Option<String>, cwd: Option<String>, rect: Rect, visible
     // dentro de Etherm (cuenta con que ya lo dibujo Etherm), asi que sin esto no sale nunca.
     let splash_on = tab_cfg.startup.splash != config::sections::window::Splash::Off;
     let pre: Option<crate::pty::Pre> = splash_on.then(|| {
-        let sp = crate::splash::start(&shell, dir.as_deref(), cols.min(u16::MAX as usize) as u16, rows.min(u16::MAX as usize) as u16);
+        let sp = crate::splash::start(&tab_cfg, &style, &shell, dir.as_deref(), cols.min(u16::MAX as usize) as u16, rows.min(u16::MAX as usize) as u16);
         Box::new(move || sp.wait()) as crate::pty::Pre
     });
     // La sesion avisa al host (por id), no a la ventana del panel: ver el comentario de arriba.
@@ -640,6 +640,10 @@ fn open(id: u64, shell: Option<String>, cwd: Option<String>, rect: Rect, visible
         hotkey_tries: 0,
         next_spare: false,
         frame_pending: false,
+        live_armed: false,
+        over_only: false,
+        live_at: None,
+        over_notice: false,
         last_consts: None,
         last_frame: Instant::now(),
         interval: crate::refresh_interval(hwnd),
@@ -911,10 +915,13 @@ fn handle(op: Op) {
             None => Err((Some(id), format!("no pane {id}"))),
         },
         Op::Blur => {
+            // Llega por el pipe, tarde: si el foco ya volvio a un panel (Alt+Tab a Ethereon se lo
+            // devuelve solo), ese se queda con el.
             let apps: Vec<Rc<RefCell<App>>> = with_host(|h| h.panes.values().map(|r| r.app.clone()).collect()).unwrap_or_default();
+            let has = unsafe { GetFocus() };
             for app in apps {
                 if let Ok(mut a) = app.try_borrow_mut() {
-                    if a.focused {
+                    if a.focused && a.hwnd != has {
                         a.on_focus(false);
                     }
                 }
@@ -1079,11 +1086,7 @@ fn message_loop() {
         let r = unsafe { MsgWaitForMultipleObjectsEx(if handles.is_empty() { None } else { Some(&handles) }, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
         let i = r.0.wrapping_sub(WAIT_OBJECT_0.0) as usize;
         if i < timers.len() {
-            crate::with_app_for(HWND(timers[i].1 as *mut _), |a| {
-                if a.frame_pending {
-                    a.render();
-                }
-            });
+            crate::with_app_for(HWND(timers[i].1 as *mut _), |a| a.on_frame());
         }
         unsafe {
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {

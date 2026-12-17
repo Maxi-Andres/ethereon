@@ -325,7 +325,8 @@ impl<T: Field> Field for Auto<T> {
 /// }
 /// ```
 macro_rules! choice {
-    ($(#[$m:meta])* pub enum $E:ident { $($V:ident = $s:literal $label:literal),+ $(,)? }) => {
+    // `| "otro"`: un valor viejo que se sigue leyendo (no se ofrece ni se escribe).
+    ($(#[$m:meta])* pub enum $E:ident { $($V:ident = $s:literal $(| $old:literal)* $label:literal),+ $(,)? }) => {
         $(#[$m])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub enum $E { $($V),+ }
@@ -347,7 +348,7 @@ macro_rules! choice {
             }
             fn from_value(v: &$crate::config::schema::Value) -> Result<Self, String> {
                 match v.as_str() {
-                    $(Some($s) => Ok($E::$V),)+
+                    $(Some($s $(| $old)*) => Ok($E::$V),)+
                     _ => Err(format!("expected one of {}", [$(concat!("\"", $s, "\"")),+].join(", "))),
                 }
             }
@@ -502,6 +503,7 @@ pub enum Section {
     Keys,
     Profiles,
     StartupHotkey,
+    Splash,
     Prompt,
     PsReadLine,
     Advanced,
@@ -509,7 +511,7 @@ pub enum Section {
 
 #[allow(dead_code)]
 impl Section {
-    pub const ALL: [Section; 15] = [
+    pub const ALL: [Section; 16] = [
         Section::Appearance,
         Section::Font,
         Section::Cursor,
@@ -522,6 +524,7 @@ impl Section {
         Section::Keys,
         Section::Profiles,
         Section::StartupHotkey,
+        Section::Splash,
         Section::Prompt,
         Section::PsReadLine,
         Section::Advanced,
@@ -541,6 +544,7 @@ impl Section {
             Section::Keys => "Keys",
             Section::Profiles => "Profiles",
             Section::StartupHotkey => "Startup & hotkey",
+            Section::Splash => "Splash",
             Section::Prompt => "Prompt",
             Section::PsReadLine => "PSReadLine",
             Section::Advanced => "Advanced",

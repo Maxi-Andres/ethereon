@@ -31,8 +31,8 @@ const IMG_COLS: usize = 64;
 /// Filas de la imagen (640x800 px a 10x20 px por celda); el cursor queda en `IMG_ROWS + 2`.
 pub const IMG_ROWS: usize = 40;
 const PANEL_COL: usize = 71;
-const MIN_COLS: usize = 120;
-const MIN_ROWS: usize = 43;
+pub const MIN_COLS: usize = 120;
+pub const MIN_ROWS: usize = 43;
 const SIDE_COL: usize = 123;
 const SIDE_WIDTH: usize = 40;
 const LAT: f64 = -34.60;
@@ -54,7 +54,7 @@ const HZ: char = '\u{2500}';
 const VT: char = '\u{2502}';
 
 /// Digitos de Jacquard 24 rasterizados: 18 filas de pixeles, dos por celda.
-const DIGITS: [(char, [&str; 18]); 11] = [
+pub(super) const DIGITS: [(char, [&str; 18]); 11] = [
     ('0', [".........", ".........", ".........", ".........", "..#####..", "..#.###..", ".##..##..", ".##..##..", ".##..##..", ".##..##..", ".##..##..", ".##..##..", ".###.#...", ".#####...", ".........", ".........", ".........", "........."]),
     ('1', ["......", "......", "......", "......", ".###..", ".###..", "..##..", "..##..", "..##..", "..##..", "..##..", "..##..", "..#...", "......", "......", "......", "......", "......"]),
     ('2', [".........", ".........", ".........", ".........", "..####...", ".#..###..", ".#...##..", ".....##..", ".....##..", "....##...", "...##....", "..##.....", ".######..", ".#####...", ".........", ".........", ".........", "........."]),
@@ -93,7 +93,7 @@ const ARCANA: [&str; 22] = [
     "XXI|The World|Saturn|completion",
 ];
 
-fn room(planet: &str) -> &'static str {
+pub(super) fn room(planet: &str) -> &'static str {
     match planet {
         "Sun" => "Gold light slants across the workbench.",
         "Moon" => "Silver light pools on the desk.",
@@ -118,7 +118,7 @@ pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
     era * 146097 + doe - 719468
 }
 
-fn civil_from_days(z: i64) -> (i64, u32, u32) {
+pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719468;
     let era = z.div_euclid(146097);
     let doe = z - era * 146097;
@@ -356,13 +356,17 @@ pub struct Inputs {
     pub pal: Palette,
     /// Nombre de la carpeta de la sala ("Desktop").
     pub room: String,
+    /// Como se llama el grabado elegido (sin extension).
+    pub image: String,
     /// El `.six` elegido (o `.ink.six` en paletas claras), sin recolorear.
     pub six: Vec<u8>,
+    /// En lugar del grabado (`[splash.media]` con el preset athanor): una imagen viva.
+    pub art: Option<Vec<u8>>,
 }
 
 /// Le pone al grabado el color de la paleta: cada `.six` pinta un solo color (`#1;2;r;g;b`, en
 /// porcentajes) y deja el resto transparente.
-fn recolor(six: &[u8], pal: &Palette) -> Vec<u8> {
+pub(super) fn recolor(six: &[u8], pal: &Palette) -> Vec<u8> {
     use std::sync::OnceLock;
     static RE: OnceLock<regex::bytes::Regex> = OnceLock::new();
     let re = RE.get_or_init(|| regex::bytes::Regex::new(r"#1;2;[0-9]+;[0-9]+;[0-9]+").unwrap());
@@ -517,7 +521,10 @@ pub fn render(inp: &Inputs, cols: usize, rows: usize, now: Now) -> Option<Vec<u8
     // --- Salida: el texto, el grabado desde arriba a la izquierda y el cursor debajo ---
     let mut out = sb.into_bytes();
     out.extend_from_slice(b"\x1b[H");
-    out.extend_from_slice(&recolor(&inp.six, p));
+    match &inp.art {
+        Some(art) => out.extend_from_slice(art),
+        None => out.extend_from_slice(&recolor(&inp.six, p)),
+    }
     let _ = write!(StrVec(&mut out), "\x1b[{};1H", IMG_ROWS + 2);
     Some(out)
 }
@@ -533,11 +540,11 @@ impl std::fmt::Write for StrVec<'_> {
 
 // --- Lo que lee y escribe archivos ---
 
-fn athanor_dir() -> Option<PathBuf> {
+pub(super) fn athanor_dir() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".config").join("athanor"))
 }
 
-fn first_line(p: &Path) -> Option<String> {
+pub(super) fn first_line(p: &Path) -> Option<String> {
     let s = std::fs::read_to_string(p).ok()?;
     let l = s.lines().next()?.trim().to_string();
     (!l.is_empty()).then_some(l)
@@ -561,6 +568,14 @@ pub fn pick(images: &[String], seen: &[String], r: u64) -> (String, Vec<String>)
     let chosen = pool[(r % pool.len() as u64) as usize].clone();
     seen.push(chosen.clone());
     (chosen, seen)
+}
+
+/// Que grabado muestra la vista previa de settings: el que eligio el proceso y, con `next`, los
+/// siguientes, sin anotar nada.
+#[derive(Default)]
+pub struct Peek {
+    pub next: bool,
+    seen: Vec<String>,
 }
 
 /// El grabado que ya eligio este proceso.
@@ -596,12 +611,14 @@ fn athanor_theme(dir: &Path) -> bool {
 
 /// Junta los datos del splash. `start` es la carpeta donde arranca la shell. Elige la imagen y
 /// actualiza `splash-seen.txt` (como el script, aunque despues falte el `.six`; ver `choose`).
-pub fn prepare(program: &Path, shell_name: &str, start: &Path, cols: usize, rows: usize) -> Option<Inputs> {
+/// Con `any`, aunque el tema de athanor sea otro (el preset athanor elegido a mano). Con `peek`
+/// (la vista previa) no cambia ni la lista ni el grabado del proceso.
+pub fn prepare(program: &Path, shell_name: &str, start: &Path, cols: usize, rows: usize, any: bool, peek: Option<&mut Peek>) -> Option<Inputs> {
     if cols < MIN_COLS || rows < MIN_ROWS {
         return None;
     }
     let dir = athanor_dir()?;
-    if !athanor_theme(&dir) {
+    if !any && !athanor_theme(&dir) {
         return None;
     }
     let splash = dir.join("splash");
@@ -627,9 +644,22 @@ pub fn prepare(program: &Path, shell_name: &str, start: &Path, cols: usize, rows
 
     // ATHANOR_IMAGE fija una imagen (pruebas) y no toca la lista.
     let fixed = std::env::var("ATHANOR_IMAGE").ok().and_then(|b| images.iter().find(|i| i.len() == b.len() + 4 && i[..b.len()].eq_ignore_ascii_case(&b)).cloned());
-    let chosen = match fixed {
-        Some(f) => f,
-        None => {
+    let chosen = match (fixed, peek) {
+        (Some(f), _) => f,
+        (None, Some(p)) => {
+            if p.seen.is_empty() {
+                p.seen.extend(CHOSEN.lock().unwrap().clone().filter(|c| images.contains(c)));
+            }
+            match p.seen.last().filter(|c| !p.next && images.contains(c)) {
+                Some(c) => c.clone(),
+                None => {
+                    let (c, seen) = pick(&images, &p.seen, random());
+                    p.seen = seen;
+                    c
+                }
+            }
+        }
+        (None, None) => {
             let mut earlier = CHOSEN.lock().unwrap();
             let chosen = choose(&dir.join("splash-seen.txt"), &images, earlier.as_ref(), !crate::test_mode(), random());
             *earlier = Some(chosen.clone());
@@ -638,7 +668,7 @@ pub fn prepare(program: &Path, shell_name: &str, start: &Path, cols: usize, rows
     };
     let stem = &chosen[..chosen.len() - 4];
     let six = std::fs::read(splash.join(format!("{stem}{}", if pal.light { ".ink.six" } else { ".six" }))).ok()?;
-    Some(Inputs { sys, pal, room: room_name, six })
+    Some(Inputs { sys, pal, room: room_name, image: stem.to_string(), six, art: None })
 }
 
 fn same_dir(a: &Path, b: &Path) -> bool {
@@ -662,32 +692,12 @@ pub fn start_dir(shell: &crate::pty::Shell, cwd: Option<PathBuf>) -> Option<Path
 }
 
 /// El splash que se esta armando en otro hilo.
-pub struct Pending(Option<std::thread::JoinHandle<Option<Vec<u8>>>>);
+pub struct Pending(pub(super) Option<std::thread::JoinHandle<Option<Vec<u8>>>>);
 
 impl Pending {
     pub fn wait(self) -> Option<Vec<u8>> {
         self.0?.join().ok()?
     }
-}
-
-/// Arma el splash en otro hilo mientras se crea la ventana. Solo para PowerShell (el perfil es el
-/// que muestra el splash; con otras shells no hay).
-pub fn start(shell: &crate::pty::Shell, cwd: Option<&Path>, cols: u16, rows: u16) -> Pending {
-    if !is_powershell(&shell.name) {
-        return Pending(None);
-    }
-    let program = shell.program.clone();
-    let name = shell.name.clone();
-    let start = cwd.filter(|d| d.is_dir()).map(Path::to_path_buf).or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from));
-    let Some(start) = start else { return Pending(None) };
-    let h = std::thread::Builder::new()
-        .name("splash".into())
-        .spawn(move || {
-            let inp = prepare(&program, &name, &start, cols as usize, rows as usize)?;
-            render(&inp, cols as usize, rows as usize, Now::current())
-        })
-        .ok();
-    Pending(h)
 }
 
 #[cfg(test)]
@@ -856,7 +866,9 @@ mod tests {
                 light: false,
             },
             room: "Desktop".into(),
+            image: "dore-angel".into(),
             six: b"\x1bP0;1;0q\"1;1;640;800#1;2;73;65;50#1!23?-\x1b\\".to_vec(),
+            art: None,
         }
     }
 
@@ -918,7 +930,7 @@ mod tests {
             let t0 = std::time::Instant::now();
             let sys = sysinfo::read(&pwsh, "pwsh", &home.join("Desktop"));
             let t1 = t0.elapsed();
-            let inp = prepare(&pwsh, "pwsh", &home, 164, 46).unwrap();
+            let inp = prepare(&pwsh, "pwsh", &home, 164, 46, false, None).unwrap();
             let t2 = t0.elapsed();
             let out = render(&inp, 164, 46, Now::current()).unwrap();
             let t3 = t0.elapsed();

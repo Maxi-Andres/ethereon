@@ -24,7 +24,7 @@ use crate::emu::{cell_mark, image_cell, is_mark_char, xterm256, Emu, Mark, IMAGE
 use crate::highlight::Highlighter;
 use crate::links::Link;
 use crate::overlay;
-use crate::render::{flag, GpuCell, Renderer, BOLD, ITALIC};
+use crate::render::{flag, GpuCell, Renderer, BOLD, ITALIC, SPILL};
 
 pub struct Search {
     pub query: String,
@@ -273,6 +273,7 @@ fn is_emoji(c: char, extra: Option<&[char]>) -> bool {
 /// Celdas del cuadro en `out` (columnas x filas). Devuelve si hubo que vaciar el atlas.
 pub fn build(emu: &mut Emu, r: &mut Renderer, v: &mut ViewState, pal: &Palette, out: &mut Vec<GpuCell>) {
     let look = look();
+    r.live_begin();
     // La forma a la que vuelve el cursor cuando la aplicacion no pide otra (o pide DECSCUSR 0).
     emu.set_cursor_default(cursor_style(look.cursor.shape));
     let cursor_color = resolve_color(&look.cursor.color, pal);
@@ -290,8 +291,11 @@ pub fn build(emu: &mut Emu, r: &mut Renderer, v: &mut ViewState, pal: &Palette, 
     let mut plain = vec![false; cols * rows];
     let mut chars = vec![' '; cols * rows];
     let mut spacer = vec![false; cols * rows];
+    let mut spills = vec![false; cols * rows];
     let selection = content.selection;
     let mut prev_slot = 0u32;
+    // El icono de la celda anterior, que sigue en esta (un espacio).
+    let mut spill_slot = 0u32;
     let mut text = String::new();
     let mut marks: Vec<(usize, Mark)> = Vec::new();
 
@@ -308,6 +312,7 @@ pub fn build(emu: &mut Emu, r: &mut Renderer, v: &mut ViewState, pal: &Palette, 
             }
         }
         let f = cell.flags;
+        let spilled = std::mem::take(&mut spill_slot);
         let bold = f.contains(Flags::BOLD);
         let mut fg = res.color(cell.fg, bold);
         let mut bg = res.color(cell.bg, false);
@@ -356,29 +361,46 @@ pub fn build(emu: &mut Emu, r: &mut Renderer, v: &mut ViewState, pal: &Palette, 
         } else if let Some((id, tr, tc)) = image_cell(cell.c, &cell.fg) {
             prev_slot = 0;
             g.fg = bg;
-            if let Some(img) = emu.images.map.get(&id) {
-                if let Some((ox, oy)) = r.image(id, img) {
-                    g.glyph = (ox + tc * IMAGE_CELL.0) | ((oy + tr * IMAGE_CELL.1) << 16);
-                    g.flags |= flag::IMAGE;
-                }
+            let at = match emu.images.map.get(&id) {
+                Some(img) => r.image(id, img),
+                None => emu.images.live.get(&id).and_then(|l| r.live(l)),
+            };
+            if let Some((ox, oy)) = at {
+                g.glyph = (ox + tc * IMAGE_CELL.0) | ((oy + tr * IMAGE_CELL.1) << 16);
+                g.flags |= flag::IMAGE;
             }
         } else if cell.c != ' ' && cell.c != '\0' {
             let zw = cell.zerowidth();
-            let wide = f.contains(Flags::WIDE_CHAR);
+            let mut wide = f.contains(Flags::WIDE_CHAR);
+            // Un icono de Nerd Font seguido de un espacio sigue en esa celda (Windows Terminal y
+            // WezTerm hacen lo mismo): entero, del tamaño de la letra.
+            let spill = !wide && zw.is_none() && crate::render::spills(cell.c) && item.point.column.0 + 1 < cols && {
+                let next = &term.grid()[Point::new(item.point.line, item.point.column + 1)];
+                matches!(next.c, ' ' | '\0') && !next.flags.intersects(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+            };
+            wide |= spill;
             text.clear();
             text.push(cell.c);
             if let Some(z) = zw {
                 text.extend(z.iter().filter(|c| !is_mark_char(**c)));
             }
-            let style = (if bold { BOLD } else { 0 }) | (if f.contains(Flags::ITALIC) { ITALIC } else { 0 });
+            let style = (if bold { BOLD } else { 0 }) | (if f.contains(Flags::ITALIC) { ITALIC } else { 0 }) | (if spill { SPILL } else { 0 });
             g.glyph = r.glyph(&text, style, wide);
             if wide && is_emoji(cell.c, zw) {
                 g.flags |= flag::COLOR;
             }
-            prev_slot = if wide { g.glyph } else { 0 };
+            prev_slot = if wide && !spill { g.glyph } else { 0 };
+            spill_slot = if spill { g.glyph } else { 0 };
+            spills[i] = spill;
             chars[i] = cell.c;
         } else {
             prev_slot = 0;
+            // La mitad derecha del icono de al lado, con su color; el fondo sigue siendo el suyo.
+            if spilled != 0 && i > 0 {
+                g.glyph = spilled + 1;
+                g.fg = out[i - 1].fg;
+                spacer[i] = true;
+            }
         }
         if let Some(sel) = &selection {
             if sel.contains(item.point) {
@@ -391,7 +413,7 @@ pub fn build(emu: &mut Emu, r: &mut Renderer, v: &mut ViewState, pal: &Palette, 
 
     // Encima de las celdas (overlay.rs): resaltado (no en la pantalla alternativa), coincidencias
     // de la busqueda, enlace bajo el mouse y pistas.
-    let mut f = overlay::Frame { out: &mut out[..], cols, rows, plain: &plain, chars: &chars, spacer: &spacer };
+    let mut f = overlay::Frame { out: &mut out[..], cols, rows, plain: &plain, chars: &chars, spacer: &spacer, spill: &spills };
     if let Some(h) = &v.highlighter {
         if !content.mode.contains(TermMode::ALT_SCREEN) {
             overlay::highlight(&mut f, h, pal, r);
@@ -428,10 +450,12 @@ pub fn build(emu: &mut Emu, r: &mut Renderer, v: &mut ViewState, pal: &Palette, 
     // Cursor.
     let cur = content.cursor;
     let crow = cur.point.line.0 + offset;
+    r.cursor_cell = None;
     if crow >= 0 && (crow as usize) < rows && cur.shape != CursorShape::Hidden && v.search.is_none() {
         let i = crow as usize * cols + cur.point.column.0.min(cols - 1);
         let wide = term.grid()[cur.point].flags.contains(Flags::WIDE_CHAR) && cur.point.column.0 + 1 < cols;
         let targets: &[usize] = if wide { &[i, i + 1] } else { &[i] };
+        r.cursor_cell = Some((i % cols, crow as usize, wide));
         let text = resolve_color(&look.cursor.text_color, pal);
         // Sin foco: hueco (lo de siempre), igual que con foco (sin parpadear) o nada.
         let (shape, on) = match (v.focused, look.cursor.unfocused) {

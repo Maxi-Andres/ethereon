@@ -229,6 +229,14 @@ struct App {
     /// Es un repuesto lanzado por otro (`--resident=next`): si el atajo esta ocupado no avisa.
     next_spare: bool,
     frame_pending: bool,
+    /// El timer de cuadros espera el proximo cuadro de una imagen viva (la salida nueva lo adelanta).
+    live_armed: bool,
+    /// El proximo cuadro es solo del overlay (splash/overlay.rs): la terminal no se arma de nuevo.
+    over_only: bool,
+    /// Cuando le toca cambiar a la imagen viva que se vio en el ultimo cuadro.
+    live_at: Option<Instant>,
+    /// El aviso que se muestra es de un overlay que no anda.
+    over_notice: bool,
     /// Las constantes del ultimo cuadro: con `cells` y `quads` alcanzan para volver a presentarlo
     /// sin armarlo (el repuesto al mostrarse, ver `show_frame`).
     last_consts: Option<Consts>,
@@ -328,7 +336,9 @@ impl App {
         let open = (began != 0).then(|| Duration::from_micros((pty::now_us() - began).max(0) as u64)).filter(|d| *d < PAINT_WAIT);
         if since >= self.interval && open.is_none() {
             self.render();
-        } else if !self.frame_pending {
+        } else if !self.frame_pending || self.live_armed {
+            self.live_armed = false;
+            self.over_only = false;
             self.frame_pending = true;
             let wait = match open {
                 Some(d) if since >= self.interval => PAINT_WAIT - d,
@@ -342,10 +352,87 @@ impl App {
         }
     }
 
+    /// Una imagen viva (splash/live.rs) se vio en este cuadro, o hay un overlay: el proximo cuadro
+    /// cuando le toque cambiar al primero. Solo con la ventana visible (el repuesto oculto no anima).
+    fn arm_live(&mut self) {
+        self.renderer.over.focused = self.focused;
+        let live = self.live_at.map(|t| t.saturating_duration_since(Instant::now()));
+        let over = self.renderer.over.due();
+        let Some(due) = [live, over].into_iter().flatten().min() else { return };
+        self.over_only = live.is_none_or(|l| l > due);
+        if self.frame_pending || !unsafe { IsWindowVisible(self.hwnd) }.as_bool() {
+            return;
+        }
+        self.frame_pending = true;
+        self.live_armed = true;
+        // En unidades de 100 ns, negativo = relativo a ahora.
+        let due = -((due.as_nanos() / 100) as i64).max(1);
+        unsafe {
+            let _ = SetWaitableTimer(self.frame_timer, &due, 0, None, None, false);
+        }
+    }
+
+    /// El timer de cuadros.
+    pub(crate) fn on_frame(&mut self) {
+        if !self.frame_pending {
+            return;
+        }
+        if self.live_armed && self.over_only {
+            if let Some(e) = self.embed.as_mut().filter(|e| e.orphan || !e.visible) {
+                // Sigue cuando se vea.
+                e.stale = true;
+                self.frame_pending = false;
+                return;
+            }
+            if unsafe { IsIconic(self.hwnd) }.as_bool() {
+                self.frame_pending = false;
+                return;
+            }
+            // Sin tocar `last_frame`: el eco de una tecla no espera por esto.
+            if self.renderer.draw_over(&self.quads).is_ok_and(|done| done) {
+                self.frame_pending = false;
+                self.live_armed = false;
+                self.arm_live();
+                return;
+            }
+        }
+        self.render();
+    }
+
+    /// Que el overlay sea el que pide la config, con los archivos como estan ahora.
+    fn sync_overlay(&mut self) {
+        // Por software (WARP, los primeros cuadros o una PC sin placa) no: cada cuadro es caro.
+        if self.renderer.warp || self.embed.as_ref().is_some_and(|e| e.orphan || !e.visible) {
+            return;
+        }
+        let dev = self.renderer.device.clone();
+        let r = match splash::overlay::chosen(&self.cfg) {
+            Ok(dir) => self.renderer.over.sync(&dev, dir, &self.style.palette),
+            Err(e) => {
+                let off = self.renderer.over.sync(&dev, None, &self.style.palette);
+                (off.is_some() || !self.over_notice).then_some(Err(e))
+            }
+        };
+        match r {
+            None => return,
+            Some(Err(e)) => {
+                self.set_notice(Some(e.lines().next().unwrap_or("Overlay").to_string()));
+                self.over_notice = true;
+            }
+            Some(Ok(())) if self.over_notice => {
+                self.set_notice(None);
+                self.over_notice = false;
+            }
+            Some(Ok(())) => {}
+        }
+        self.render();
+    }
+
     fn render(&mut self) {
         let t0 = Instant::now();
         self.last_frame = t0;
         self.frame_pending = false;
+        self.live_armed = false;
         if unsafe { IsIconic(self.hwnd) }.as_bool() {
             return;
         }
@@ -362,9 +449,9 @@ impl App {
             e.stale = false;
         }
         let pal = self.style.palette.clone();
-        // "Sample" de settings: la grilla muestra la muestra en vez de la pestaña.
-        let (history, offset) = if self.sample_view() {
-            let (emu, v, _, _) = self.drawer.as_mut().and_then(|d| d.sample_emu.as_mut()).unwrap();
+        // "Sample" o la vista previa del splash de settings en vez de la pestaña.
+        let shown = self.sample_view();
+        let (history, offset) = if let (Some(_), Some((emu, v))) = (&shown, self.drawer.as_mut().and_then(|d| d.grid_shown())) {
             view::build(emu, &mut self.renderer, v, &pal, &mut self.cells);
             if self.renderer.atlas_full {
                 self.renderer.clear_glyphs();
@@ -383,9 +470,11 @@ impl App {
                 self.renderer.clear_glyphs();
                 view::build(&mut emu, &mut self.renderer, &mut t.v, &pal, &mut self.cells);
             }
+            self.renderer.over.prompt(emu.at_prompt);
             (emu.term.grid().history_size(), emu.term.grid().display_offset())
         };
         self.after_output();
+        self.live_at = self.renderer.live_due.map(|d| Instant::now() + d);
 
         let m = self.metrics();
         let now = Instant::now();
@@ -395,8 +484,9 @@ impl App {
         };
         let consts = Consts {
             cell: [m.cell_w, m.cell_h],
-            origin: [self.grid[0], self.grid[1]],
-            grid: [self.cols as u32, self.rows as u32],
+            origin: shown.as_ref().map(|s| s.origin).unwrap_or([self.grid[0], self.grid[1]]),
+            grid: shown.as_ref().map(|s| s.grid).unwrap_or([self.cols as u32, self.rows as u32]),
+            zoom: shown.as_ref().map(|s| s.zoom).unwrap_or(1.0),
             atlas_cols: self.renderer.atlas_cols(),
             bg: pal.bg,
             img_cell: [emu::IMAGE_CELL.0, emu::IMAGE_CELL.1],
@@ -450,6 +540,7 @@ impl App {
         }
 
         self.last_consts = Some(consts);
+        self.renderer.place_over(&consts, self.dpi as f32 / 96.0);
         let drawn = self.renderer.draw(&self.cells, &consts, &self.quads);
         if drawn.is_ok() {
             trace::frame_presented();
@@ -470,6 +561,7 @@ impl App {
                 eprintln!("render: {e}");
             }
         }
+        self.arm_live();
         self.hud.frames += 1;
         self.hud.frame_time += t0.elapsed();
     }
@@ -841,8 +933,15 @@ impl App {
         let cwd = shell.cwd.clone().or_else(|| self.tabs.get(self.active).and_then(|t| t.cwd()).map(PathBuf::from));
         let v = self.view_state(&shell);
         self.next_id += 1;
-        let pal = self.style_for(&shell.profile).palette;
-        match Session::spawn(self.next_id, shell, cwd.as_deref(), self.cols, self.rows, pal, v, Target::new(self.hwnd), WM_WAKE, WM_EXIT, None) {
+        let look = self.style_for(&shell.profile);
+        // `[splash] tabs = "all"`: tambien en las pestañas nuevas.
+        let tab_cfg = self.tab_cfg(&shell.profile).into_owned();
+        let pre: Option<pty::Pre> = (tab_cfg.splash.tabs == config::sections::splash::Tabs::All).then(|| {
+            let sp = splash::start(&tab_cfg, &look, &shell, cwd.as_deref().or(start_dir(&tab_cfg, &shell, None).as_deref()), self.cols as u16, self.rows as u16);
+            Box::new(move || sp.wait()) as pty::Pre
+        });
+        let pal = look.palette;
+        match Session::spawn(self.next_id, shell, cwd.as_deref(), self.cols, self.rows, pal, v, Target::new(self.hwnd), WM_WAKE, WM_EXIT, pre) {
             Ok(t) => {
                 let m = self.metrics();
                 *t.shared.size.lock().unwrap() = alacritty_terminal::event::WindowSize { num_lines: self.rows as u16, num_cols: self.cols as u16, cell_width: m.cell_w as u16, cell_height: m.cell_h as u16 };
@@ -993,6 +1092,10 @@ impl App {
     /// busqueda este abierta), despues la busqueda, despues el resto de los atajos (keys.rs) y lo
     /// que queda va a la shell.
     fn on_key(&mut self, vk: u16) -> bool {
+        self.renderer.over.typed();
+        if !self.focused {
+            self.sync_focus();
+        }
         self.on_key_with(vk, mods(), altgr())
     }
 
@@ -1082,6 +1185,9 @@ impl App {
 
     /// WM_CHAR / WM_SYSCHAR (con Alt).
     fn on_char(&mut self, unit: u16, alt: bool) {
+        if !self.focused {
+            self.sync_focus();
+        }
         let ch = if (0xD800..0xDC00).contains(&unit) {
             self.high_surrogate = Some(unit);
             return;
@@ -1166,6 +1272,7 @@ impl App {
     }
 
     fn on_button(&mut self, button: u8, down: bool, x: i32, y: i32) {
+        self.renderer.over.mouse(x, y, (button == 0).then_some(down));
         // Se solto una pestaña que se estaba arrastrando (tabdrag.rs), donde sea.
         if button == 0 && !down && self.tab_drag_end() {
             self.render();
@@ -1235,6 +1342,7 @@ impl App {
 
     fn on_move(&mut self, x: i32, y: i32) {
         self.mouse.pos = (x, y);
+        self.renderer.over.mouse(x, y, None);
         if self.tab_drag_move(x) {
             return;
         }
@@ -1357,6 +1465,7 @@ impl App {
                 }
             }
             TIMER_TICK => {
+                self.sync_focus();
                 // Si avisaron durante un movimiento o cambio de tamaño (WM_GPU_READY lo deja).
                 self.try_gpu();
                 // Un panel no recibe WM_DPICHANGED: se mira aca (y con cada `bounds`).
@@ -1369,6 +1478,7 @@ impl App {
                 if dirty {
                     self.render();
                 }
+                self.sync_overlay();
                 // etherm.toml y lo que nombra (athanor, un esquema): ~15 µs por archivo.
                 let st = self.watch.stamp();
                 if st != self.stamp {
@@ -1610,6 +1720,7 @@ impl App {
         trace::frame_built();
         if self.renderer.draw(&self.cells, &consts, &self.quads).is_ok() {
             trace::frame_presented();
+            self.arm_live();
         } else {
             self.render();
         }
@@ -1673,11 +1784,13 @@ impl App {
         // PSReadLine vuelve a dibujar el prompt con esta tecla (Ctrl+Alt+Shift+F12, ver el
         // bloque etherm-perf del perfil); sin ese bloque la tecla no hace nada.
         t.pty.write(b"\x1b[24;8~");
-        let (emu, id, shell, cwd) = (t.emu.clone(), t.id, t.shell.clone(), splash::start_dir(&t.shell, None));
+        let (emu, id, shell, cwd) = (t.emu.clone(), t.id, t.shell.clone(), start_dir(&self.cfg, &t.shell, None));
         let (cols, rows) = (self.style.cols, self.style.rows);
         let hwnd = self.hwnd.0 as isize;
+        let cfg = self.tab_cfg(&shell.profile).into_owned();
+        let look = self.style_for(&shell.profile);
         std::thread::spawn(move || {
-            if let Some(bytes) = splash::start(&shell, cwd.as_deref(), cols, rows).wait() {
+            if let Some(bytes) = splash::start(&cfg, &look, &shell, cwd.as_deref(), cols, rows).wait() {
                 // En el mismo lugar, sin mover el cursor de la shell.
                 let mut wrapped = b"\x1b7".to_vec();
                 wrapped.extend_from_slice(&bytes);
@@ -1749,6 +1862,19 @@ impl App {
             self.restart_blink();
         }
         self.render();
+    }
+
+    /// Si lo que cree tener no es lo que tiene: un WM_SETFOCUS que llego con la app ocupada se
+    /// pierde, y el `blur` de Ethereon puede llegar despues de que el foco volvio al panel. Sin
+    /// esto el cursor quedaba hueco mientras se escribia, hasta cambiar de pestaña.
+    fn sync_focus(&mut self) {
+        if self.embed.as_ref().is_some_and(|e| e.orphan) || !unsafe { IsWindowVisible(self.hwnd) }.as_bool() {
+            return;
+        }
+        let has = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetFocus() } == self.hwnd;
+        if has != self.focused {
+            self.on_focus(has);
+        }
     }
 
     fn on_dpi(&mut self, dpi: u32, suggested: &RECT) {
@@ -1825,12 +1951,17 @@ impl App {
             }
             5 => {
                 if let Some(d) = self.drawer.as_mut() {
-                    d.sample = !d.sample;
-                    d.sample_emu = None;
+                    d.set_mode(!d.mode());
                 }
                 self.render();
             }
             6 => self.compare(arg != 0),
+            // Como soltar ese archivo en la ventana.
+            7 => {
+                if let Some(p) = std::env::var_os("ETHERM_TEST_DROP") {
+                    self.import_files(&[PathBuf::from(p)]);
+                }
+            }
             _ => {}
         }
     }
@@ -1955,6 +2086,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             a.palette_fonts();
             a.settings_fonts();
             a.prompt_arrived();
+            a.splash_arrived();
             a.render();
         }),
         WM_TEST if test_mode() => with_app_for(hwnd, |a| a.on_test(wp.0, lp.0)),
@@ -2342,6 +2474,14 @@ fn run() -> Result<(), String> {
         config::json::refresh(&dir, &cfg);
         return Ok(());
     }
+    // --check-design <nombre|carpeta>: prueba un diseño de splash y overlay (splash/check.rs). El
+    // resultado es el codigo de salida: sin cuadros de dialogo.
+    if let Some(i) = args.iter().position(|a| a == "--check-design") {
+        let l = loaded(&mut loading);
+        let (text, ok) = splash::check::run(&args[i + 1..], &l.cfg, &l.style);
+        os::print(&text);
+        std::process::exit(if ok { 0 } else { 1 });
+    }
     // Paquete D: --connect-profile / --disconnect-profile [--yes], --shell-sample <archivo> (shell::cli).
     if let Some(r) = shell::cli(&args) {
         return r;
@@ -2400,7 +2540,7 @@ fn run() -> Result<(), String> {
     // 1. Splash de athanor en otro hilo (ver splash.rs); la shell lo espera para abrir debajo.
     let cwd = start_dir(&loaded.cfg, &shell, cwd);
     let splash_on = loaded.cfg.startup.splash != config::sections::window::Splash::Off && !settings_only;
-    let splash = splash_on.then(|| splash::start(&shell, cwd.as_deref(), style.cols, style.rows));
+    let splash = splash_on.then(|| splash::start(own.as_ref().unwrap_or(&loaded.cfg), &style, &shell, cwd.as_deref(), style.cols, style.rows));
     // 2. La shell de la primera pestaña: avisa a la ventana cuando exista (Target).
     let target = Target::later();
     let notice = loaded.message();
@@ -2531,6 +2671,10 @@ fn run() -> Result<(), String> {
         hotkey_tries: 0,
         next_spare,
         frame_pending: false,
+        live_armed: false,
+        over_only: false,
+        live_at: None,
+        over_notice: false,
         last_consts: None,
         last_frame: Instant::now(),
         interval: refresh_interval(hwnd),
@@ -2601,11 +2745,7 @@ fn run() -> Result<(), String> {
         loop {
             let r = MsgWaitForMultipleObjectsEx(Some(&[frame_timer]), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             if r == WAIT_OBJECT_0 {
-                with_app_for(hwnd, |a| {
-                    if a.frame_pending {
-                        a.render();
-                    }
-                });
+                with_app_for(hwnd, |a| a.on_frame());
             }
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                 if msg.message == WM_QUIT {
@@ -2639,13 +2779,13 @@ fn startup_shell(args: &[String], cfg: &Config) -> Result<pty::Shell, String> {
 }
 
 /// Donde arranca la primera pestaña (`[startup] start_dir`): `--cwd` o la carpeta del perfil si
-/// hay; si no, desktop-if-home (PowerShell en el escritorio en vez de la carpeta del usuario, lo de
-/// siempre), home, inherit (la carpeta desde la que se abrio Etherm) o una carpeta.
+/// hay; si no, home, desktop-if-home (PowerShell en el escritorio en vez de la carpeta del usuario),
+/// inherit (la carpeta desde la que se abrio Etherm) o una carpeta.
 fn start_dir(cfg: &Config, shell: &pty::Shell, cwd: Option<PathBuf>) -> Option<PathBuf> {
     let cwd = cwd.or_else(|| shell.cwd.clone());
     match cfg.startup.start_dir.as_str() {
-        "desktop-if-home" | "" => splash::start_dir(shell, cwd),
-        "home" => cwd.or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from)),
+        "desktop-if-home" => splash::start_dir(shell, cwd),
+        "home" | "" => cwd.or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from)),
         "inherit" => cwd.or_else(|| std::env::current_dir().ok()),
         p => cwd.or_else(|| Some(pty::expand(p))),
     }
@@ -2669,6 +2809,24 @@ unsafe fn dropped(h: windows::Win32::UI::Shell::HDROP) -> Vec<PathBuf> {
 /// Los filtros del dialogo de abrir archivo: un esquema para importar, una config de oh-my-posh.
 const FILTER_SCHEMES: &str = "Color schemes\0*.json;*.itermcolors;*.yaml;*.yml;*.toml;*.conf;*\0All files\0*.*\0\0";
 const FILTER_OMP: &str = "oh-my-posh config (*.omp.json, *.json)\0*.omp.json;*.json\0All files\0*.*\0\0";
+
+const FILTER_MEDIA: &str = "Images and videos\0*.png;*.jpg;*.jpeg;*.gif;*.webp;*.bmp;*.tif;*.tiff;*.ico;*.heic;*.avif;*.jxr;*.six;*.sixel;*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.avi;*.wmv;*.mpg;*.mpeg\0All files\0*.*\0\0";
+
+/// El dialogo de Windows para elegir una carpeta.
+fn os_open_folder(hwnd: HWND) -> Option<PathBuf> {
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH};
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        d.SetOptions(d.GetOptions().ok()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM).ok()?;
+        d.Show(Some(hwnd)).ok()?;
+        let name = d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = name.to_string().ok().map(PathBuf::from);
+        CoTaskMemFree(Some(name.0 as *const _));
+        path
+    }
+}
 
 /// El dialogo de abrir archivo de Windows (`filter`: uno de los `FILTER_*`).
 fn os_open_file(hwnd: HWND, filter: &str) -> Option<PathBuf> {

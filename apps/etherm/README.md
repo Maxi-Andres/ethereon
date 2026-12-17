@@ -136,6 +136,9 @@ there is no Save button.
 - **Changed rows** have an accent bar and a reset button; each section shows "N changed" and "Reset
   section"; the footer has Undo, Redo, "Revert all" (back to how it was when Settings opened), and
   opens `etherm.toml` or its folder.
+- **Splash page**: instead of Sample it has **Preview**, on as soon as you open the page: a whole new
+  window, shrunk to fit left of the drawer, with the splash and the prompt. See
+  [Preview](#preview).
 - **This tab / Sample**: Sample replaces the grid with sample output (ls, git diff, logs, the 256
   colors, text styles, box drawing, icons) to judge a scheme or a font.
 - **Compare**: hold F2 or the Compare button to see the tab as it was before.
@@ -197,12 +200,25 @@ commented reference; `ETHERM_CONFIG_DIR` points elsewhere, which tests use). Eth
 every 250 ms and reloads like Windows Terminal does; a mistake in `etherm.toml` keeps the previous
 settings and shows `etherm.toml:line:col: ...` at the bottom of the grid.
 
-- **athanor theme (default)**: the terminal looks like Ethereon's with its Neovim theme
+The look starts from `[appearance] preset` (Settings → Appearance → Preset); anything set by hand wins
+over it:
+
+- **`modern` (default)**: a plain shell. The Etherm Modern scheme (background `#101114`, text `#E4E4E7`,
+  every readable color at 4.5:1 or more), JetBrains Mono at 11 pt with Symbols Nerd Font Mono and
+  Consolas, 120x30 cells, no splash. It reads none of athanor's files.
+- **`athanor`** (`auto` in older files still means this): follows athanor's theme, splash included.
+- **`ethereon`, `athanor-pxplus`, `dark-plus`**: one of athanor's looks, fixed. **`none`**: no preset.
+
+With the `athanor` preset:
+
+- **athanor theme**: the terminal looks like Ethereon's with its Neovim theme
   (`[data-theme="neovim"]` in `apps/desktop/src/styles/themes.css`, xterm.js options in
   `TermPane.svelte`): background `#0c0c0c`, text `#d4d4d4`, cursor `#d0d0d0`, its 16 ANSI colors,
   block cursor, JetBrains Mono at 14 CSS px (scaled by the monitor's DPI) with Symbols Nerd Font Mono
   for icons (only in Ethereon's unicode-range), then Consolas and Windows' fallback (❯ comes from
-  Segoe UI Symbol, as in Ethereon). 185x44 cells, the grid of the reference screenshot. The athanor
+  Segoe UI Symbol, as in Ethereon). An icon followed by a space also uses that cell, as in Windows
+  Terminal and WezTerm, so it keeps the letter's size (oh-my-posh's GitHub cat); otherwise it is
+  centered and shrunk to fit its cell. 185x44 cells, the grid of the reference screenshot. The athanor
   palette still drives what the shell prints in truecolor (splash, oh-my-posh, PSReadLine).
   `ETHERM_STYLE=athanor` brings back the previous look: the palette's colors, PxPlus IBM VGA 8x16
   with Hack Nerd Font Mono, no antialiasing, 164x46 cells.
@@ -434,6 +450,154 @@ measures the four cases against a copy of the profile. Prompt on screen, release
 the desktop while it was busy (~65 % CPU from other programs): profile copy 922 ms, with the block
 931 ms, plus PSReadLine options and recipes 969 ms, plus a custom prompt 1039 ms.
 
+## Splash
+
+What a new window shows at the top before the prompt: an image next to lines of system info, like
+fastfetch, with an image that keeps moving. Settings → Splash, or `[splash]` in `etherm.toml`.
+
+`[splash] preset` is the starting point; everything set by hand wins over it, and every option left on
+`auto` comes from it:
+
+| Preset | What it is |
+|---|---|
+| `auto` (default) | Nothing, or `fetch` as soon as anything else in `[splash]` is set (an image, a line). With the `athanor` look ([Style](#style)), athanor's or illusi0n's, following athanor's theme (`~/.config/athanor/theme`) |
+| `athanor` | athanor's splash, the same bytes as `splash.ps1` (window of at least 120x43). With `[splash.media]` set, that image replaces the engraving; with only its style set (characters, dithering, effects...), the engraving is drawn that way |
+| `illusi0n` | `~/.config/fastfetch/config.jsonc` (the Hardware, Software and Uptime boxes, with their trees and colors) next to anifetch's black hole (`blackhole.mp4`, braille, only foreground), playing for as long as it is on screen |
+| `fetch` | neofetch's lines next to a generated black hole |
+| `dashboard` | Boxes with usage bars and the day (moon, planetary hour, card) next to a plasma |
+| `minimal` | Four lines, no image |
+| `media` | Only the image |
+| `design` | The design named in `[splash] design`: a folder of files that draws whatever it wants. See [Designs](#designs) |
+| `off` | Nothing |
+
+`[startup] splash = "off"` still turns it all off. `[splash] shells` says which shells get it
+(PowerShell by default; empty: all), `tabs = "all"` puts it in new tabs too, and `layout`, `valign`,
+`gap` and the paddings place the image and the info. When the window is too narrow, the image goes
+above the info; when it is too short, the image shrinks.
+
+### Designs
+
+A design is a folder in `~/.config/etherm/designs/<name>/` with a `design.json` (texts, data, images, colors and
+where each goes) and, if it wants, shaders: to draw an image, to go from one image to the next, or to paint over
+the whole terminal (the **overlay**: a pet, rain, a CRT). Nothing is compiled into Etherm, and saving a file
+shows the change in the open tabs (the overlay) and in the next ones (the splash).
+
+```toml
+[splash]
+preset = "design"
+design = "ethereon"
+overlay = "auto"      # auto: the design's own; a design's name: that one's, with any splash; off
+```
+
+`etherm --check-design <name or folder>` says what is wrong with one and draws it to PNG files without opening a
+window. How to write them, with every key and what a shader receives:
+[docs/etherm-designs.md](../../docs/etherm-designs.md). [`designs/ethereon`](designs/ethereon) is an example, and
+[`designs/mascot`](designs/mascot) a mascot that takes any sheet of sprites and
+[`designs/music`](designs/music) bars that follow what the PC is playing (an overlay can hear the default output,
+never the microphone): copy them to the folder above to use them.
+
+### Preview
+
+Settings → Splash shows how a new window would look, and every change shows at once: dragging a slider,
+moving over the options of a list (Esc goes back), effects, info lines. A video keeps playing while its
+style changes: only the style is redone, the file is not opened again.
+
+- **Choose an image or video** and **Choose a folder** open Windows' dialogs; dropping a file or a folder
+  on the window does the same. The options that would hide it (an animation, the splash off, a layout with
+  no image) go back to their default.
+- **Replay** (below the preview, and as a row) plays it from the start, like opening another window: the
+  next engraving with athanor, the next file of a folder. It doesn't touch athanor's playlist.
+- Below the preview: the size of the window it shows and, if nothing would show, why.
+- **This tab** shows the terminal again.
+
+### The image (`[splash.media]`)
+
+- **Source:** `source` is a PNG, JPEG, BMP, TIFF, ICO, HEIC or AVIF (whatever WIC can open), a GIF or
+  animated WebP, a video (MP4, MOV, MKV, WebM, AVI, WMV: Media Foundation, decoded and scaled by the GPU),
+  a `.six` Sixel file or a folder (one file from it, kept for the whole process). `~` and `%VARS%` work.
+- **Generated:** `generator` is an animation drawn with no file: `blackhole` (a Schwarzschild black hole:
+  light rays bent once at start, then a rotating disk with Doppler beaming), `plasma`, `starfield`,
+  `matrix`, `fire` (Doom's), `donut` (donut.c), `life`, `tunnel`, `metaballs`, `reaction`
+  (Gray-Scott), `voronoi`, `waves`.
+- **Drawn with** (`render`): `pixels`, or terminal symbols like chafa: `half` ▀, `quadrant`, `sextant`,
+  `octant`, `braille`, `ascii` (by brightness, with `ramp`), `edges` (`/ \ | _` along edges) and `shade`
+  ░▒▓█. The symbols are drawn into the image, so they need no font support. `fg_only` leaves the cell
+  background transparent (chafa's `--fg-only`) and `threshold` decides which dots stay on.
+- **Colors:** `full`, `scheme` (the 16 colors of the scheme), `duotone` and `mono` (with `color` and
+  `color2`), `gray`, `levels` (few levels per channel). `dither`: Bayer 2, 4 and 8, noise (interleaved
+  gradient noise: still in video) and error diffusion (Floyd–Steinberg, Atkinson, Sierra Lite, JJN,
+  Stucki, Burkes). Then brightness, contrast, saturation, gamma, hue and invert.
+- **Effects** (`[[splash.effect]]`, in order, each with a strength): `crt`, `scanlines`, `chromatic`,
+  `glitch`, `vhs`, `grain`, `vignette`, `roll`, `bloom`, `edges`, `engrave`, `halftone`, `pixelate`,
+  `posterize`, `sharpen`, `mirror`, `flip`, `rainbow`, `pulse`. The ones that move turn a still image
+  into an animation.
+- **Animation:** `animate` (`always`, `once`, `off`), `speed`, and `fps` for generated animations.
+
+```toml
+[splash]
+preset = "illusi0n"
+
+[splash.media]
+render = "octant"
+dither = "atkinson"
+
+[[splash.effect]]
+name = "crt"
+strength = 0.4
+```
+
+**How it moves.** The image is a *live image*: Etherm writes its cells into the grid once (OSC
+`9271;live;<id>`, which any other terminal ignores) and only the texture behind them changes. The shell,
+ConPTY and the scrollback never see it move: it scrolls with the text, goes into the scrollback and
+`Clear-Host` erases it like any image, with no flicker. A thread per image decodes and styles the
+frames; if the whole loop fits in 96 MB (run-length packed), it is kept and later loops cost nothing
+but the upload. The clock only runs while the image is drawn: scrolled away, in a tab behind or with the
+window minimized, it stops and its thread sleeps after 1.5 s. The resident window redraws the splash
+every minute with the same image.
+
+### The info (`[splash.info]` and `[[splash.module]]`)
+
+Each `[[splash.module]]` is a line: `type`, and optionally `key`, `format`, `key_color` and
+`value_color` (`ansi:0`–`ansi:15`, `#rrggbb`, `fg`, `accent`... or `green`, `bright-blue`, `gray`).
+Empty `key` or `format` means the module's own; `key = " "` hides the key. A format takes the
+module's `{fields}`, `{#color}` to change color and `{#}` to go back. `{tree}` in a key becomes
+`│ ├` (or `└ └` on the last line before a box end, an empty line or another box).
+
+| Type | Fields (default format first) |
+|---|---|
+| `title` | `{user}@{host}` |
+| `os` | `{name} {arch}`, `{version}`, `{build}` |
+| `host` | `{name}`, `{vendor}`, `{family}`, `{computer}` |
+| `kernel` | `WIN32_NT {version}` |
+| `uptime` | `{pretty}`, `{days}`, `{hours}`, `{minutes}` |
+| `age` | `{days} days`, `{years}` (since Windows was installed) |
+| `packages` | `{count}` (installed programs) |
+| `shell`, `terminal` | `{name} {version}` |
+| `font` | `{name} ({size}pt)` |
+| `de`, `wm`, `theme`/`wmtheme` | `{name}`; theme: `{system}`, `{apps}`, `{accent}` |
+| `cpu` | `{name} ({threads}) @ {freq}` |
+| `gpu` | `{name}`, `{vram}` |
+| `memory`, `swap`, `disk` | `{used} / {total} ({percent})`, `{free}`, `{bar}`; disk: `{mount}`, `{fs}` |
+| `display` | `{width}x{height} @ {hz} Hz` |
+| `battery` | `{percent} [{status}]`, `{bar}`, `{value}` |
+| `locale`, `timezone`, `keyboard`, `localip`, `processes`, `user` | `{name}` / `{ip}` / `{count}` |
+| `bios`, `board` | `{version} ({type})`, `{vendor}`, `{date}` / `{name} ({vendor})` |
+| `datetime`, `date`, `time` | `{year}-{month}-{day} {hour}:{minute}:{second}`, `{weekday}`, `{month-name}`, `{day-ordinal}` |
+| `cwd`, `git` | `{path}`, `{full}`, `{name}` / `{branch}` |
+| `moon`, `planet`, `card` | athanor's: `{phase}`, `{age}`, `{lit}` / `{day}`, `{hour}` / `{number} {name}`, `{attribution}` |
+| `box`, `end` | A box (its title in `format`) and its end |
+| `break`, `separator`, `text` | An empty line, a rule, free text (`format`) |
+| `colors` | `{blocks}` (two rows), `{circles}`, `{squares}`, `{diamonds}` |
+
+A line with no data (no battery, no git) is left out, like fastfetch. Percentages are green, yellow and
+red. Everything is read with direct calls (registry, `GlobalMemoryStatusEx`, `EnumDisplaySettingsW`,
+`GetSystemPowerStatus`...), no WMI and no processes: all modules together take a few milliseconds, on
+the splash's thread while the window is created.
+
+`[splash.info]` has the separator, a key width to line values up, the default colors, the boxes (`none`,
+`single`, `round`, `double`, `heavy`, `dashed`, `ascii`; with or without sides; a fixed width; the title's
+position), the tree style and the bars (`bar_width`, `bar_chars`).
+
 ## Window and tabs
 
 No Windows frame: Etherm draws Ethereon's title bar (`Titlebar.svelte`, with the sizes of the theme in
@@ -463,7 +627,7 @@ frame Windows pushes off screen.
 mouse leave tracking is off there, so hover can be tested with posted `WM_MOUSEMOVE` messages. Ctrl
 shortcuts can't be posted (Etherm reads `GetKeyState`), so test mode also takes `WM_APP+20`: wparam 1
 opens Settings (lparam = section index + 1), 2 the palette, 3 a key (lparam = vk | mods << 16; 1
-Shift, 2 Ctrl, 4 Alt), 4 closes both, 5 toggles Sample, 6 compares (lparam 1 / 0).
+Shift, 2 Ctrl, 4 Alt), 4 closes both, 5 toggles Sample (or Preview), 6 compares (lparam 1 / 0), 7 drops the file in `ETHERM_TEST_DROP`.
 `ETHERM_TEST_OPEN=settings`, `settings:<n>` or `palette` opens one at startup. In test mode the file
 dialogs and autostart are skipped.
 
@@ -489,7 +653,7 @@ Ethereon → Etherm (stdin):
 | `visible` | `id`, `visible` | show / hide (hidden panes keep reading but do not draw) |
 | `holes` | `id`, `rects` (parent client coordinates) | cut those rects out of the pane with `SetWindowRgn` so Ethereon's overlays show; `[]` = whole pane |
 | `focus` | `id` | keyboard focus (`SetFocus`) |
-| `blur` | | Ethereon took the focus: panes draw an unfocused cursor |
+| `blur` | | Ethereon took the focus: panes draw an unfocused cursor (except the one that has the keyboard focus again when it arrives; each pane also checks its focus every 250 ms and on each key) |
 | `input` | `id`, `text` | text to the shell, as is |
 | `keys` | `chords` | Ethereon's shortcuts: forwarded as `key` instead of handled |
 | `close` | `id` | kill the session, destroy the pane |
@@ -558,19 +722,19 @@ waits for the graphics card's device); `reparent` → `ready` 7–9 ms, also for
 | `ui.rs` | The second pass: rounded rectangles plus an atlas of the bar's texts and icons |
 | `highlight.rs` | Output highlighting: Ethereon's rules (`highlight.ts`) by group and profile, plus the user's |
 | `input.rs` | Keys and mouse -> VT sequences |
-| `config/` | `etherm.toml`: the registry of settings (`schema.rs`, one file per area in `sections/`), reading and surgical writing (`file.rs`), the same settings as JSON (`json.rs`: `etherm.json`, its schema, copy and paste), presets that keep today's look (`presets.rs`: Ethereon's Neovim terminal, the old athanor look, Dark+) and color schemes (`schemes.rs`, `schemes_gen.rs` from `scripts/gen-schemes.py`) |
+| `config/` | `etherm.toml`: the registry of settings (`schema.rs`, one file per area in `sections/`), reading and surgical writing (`file.rs`), the same settings as JSON (`json.rs`: `etherm.json`, its schema, copy and paste), presets (`presets.rs`: modern, athanor's, Ethereon's Neovim terminal, the old athanor look, Dark+) and color schemes (`schemes.rs`, `schemes_gen.rs` from `scripts/gen-schemes.py`) |
 | `shell/` | What Etherm hands PowerShell: `etherm.ps1` from `[psreadline]` (`psreadline.rs`, `recipes.rs`), the oh-my-posh copy and its preview (`prompt.rs`), the profile block (`hook.rs`), the settings sample (`sample.rs`) and the reapply chord (`mod.rs`); the PowerShell parts are in `apps/etherm/shell/` |
-| `splash.rs` | athanor's splash, native: a port of `~/.config/athanor/splash.ps1` (Windows Terminal branch) that produces the same VT bytes |
+| `splash/` | The splash (see [Splash](#splash)): athanor's, native (`athanor.rs`, a port of `~/.config/athanor/splash.ps1` that produces the same VT bytes); the configurable one (`fetch.rs`: presets, layout, boxes and trees) with its info lines (`info.rs`); live images (`live.rs`); image styles (`style.rs`); files and video (`media.rs`: WIC and Media Foundation); generated animations (`gen.rs`); designs (`design.rs`: the JSON; `anim.rs`: their image shaders; `overlay.rs`: the shaders over the terminal; `audio.rs`: what they hear; `fx.rs`: what both share; `check.rs`: `--check-design`); the settings' preview, which restyles the image without restarting it (`preview.rs`) |
 | `sysinfo.rs` | The splash's system data with direct Win32 calls (registry, memory, disk, uptime, the shell's file version) |
 
-With PowerShell and the athanor theme, Etherm builds the splash on a thread while the window is created
+With PowerShell and a splash, Etherm builds the splash on a thread while the window is created
 (about 3 ms in a debug build: 1 ms of system data, 1 ms of files, 0.5 ms to render), feeds it into the
 grid before starting the shell and leaves the cursor below the engraving; ConPTY inherits that position
 (`PSEUDOCONSOLE_INHERIT_CURSOR`, which `portable-pty` already passes). The profile skips its own
 `Clear-Host` and greeting under `TERM_PROGRAM=Etherm`; `theme` still redraws it with `splash.ps1`. Both
 share `splash-seen.txt`, so the engravings keep cycling as a playlist (a resident Etherm keeps the engraving it
-picked when it redraws the splash every minute). If PowerShell would start in
-`$HOME`, it starts in `~\Desktop` (what the profile's `cd desktop` does).
+picked when it redraws the splash every minute). A shell with no
+folder of its own starts in `$HOME`; `[startup] start_dir = "desktop-if-home"` makes it `~\Desktop`.
 
 `[startup] splash = "off"` (Settings → Startup & hotkey → Splash) leaves it out: the prompt starts at
 the top. `[startup] load_time = true` ("Startup time") makes PowerShell tabs print, before the first

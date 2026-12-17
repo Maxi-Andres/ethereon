@@ -102,13 +102,23 @@ Phase 5 (December 2026): Etherm inside Ethereon. Design, protocol and gaps in
   shell (`reparent`, 8 ms). Ethereon's overlays cut holes in the panes, its shortcuts are forwarded.
 - Ethereon no longer opens a separate Etherm window: standalone Etherm is its own exe.
 
+Phase 6 (December 2026): designs, so a new look needs no release. How to write them in
+[etherm-designs.md](etherm-designs.md).
+
+- A design is a folder (`design.json`, images, HLSL): the splash in layers, images that change with a
+  transition drawn by a shader, and shaders over the whole terminal. Edits show in the open tabs.
+- First one: [`apps/etherm/designs/ethereon`](../apps/etherm/designs/ethereon), athanor's layout with
+  engravings that turn to dust into the next one, and a cat that lives at the bottom of the terminal.
+- An overlay can hear what the PC plays (WASAPI loopback, only while one that asks for it is on screen).
+- `etherm --check-design` draws one to PNG files and lists its problems without opening a window.
+
 | Next | Notes |
 |---|---|
 | Test | Use it as the main PowerShell for a day: typing feel, tabs, search, zoom, `theme`, `etherm wsl` with vim / htop, the hotkey with `etherm --resident`. Decide whether to keep the spare at logon (~310 MB) |
-| The other machine | The work notebook's profile and `splash.ps1` have the phase 2 changes, not phase 3's (Math fix, `shell_integration`, the Etherm cache fix for oh-my-posh's session id). Phase 4: press "Connect to my profile" in Etherm's settings there |
+| The other machine | The work notebook's profile and `splash.ps1` have the phase 2 changes, not phase 3's (Math fix, the Etherm cache fix for oh-my-posh's session id). Phase 4: press "Connect to my profile" in Etherm's settings there |
 | Startup leftovers | The spare's memory (~310 MB, not trimmed); fewer WARP frames before the switch (the prompt arrives 18 ms later with WARP); oh-my-posh cost per prompt; EcoQoS still on `oh-my-posh.exe` |
 | Embed leftovers | The `focus` op and focus restored by Windows not checked on screen; square corners under the pane; Etherm background is its own theme; panes not dimmed behind dialog backdrops; not tested: workspaces with Etherm members, session restore after an update, mixed-DPI monitors; GPU reset not recovered in panes |
-| Settings leftovers | No slide animation for the dropdown; no folder picker for start folders; prompt segment edits are not in undo; a custom prompt costs ~100 ms at startup (a second `oh-my-posh init`); background image and custom shaders not built |
+| Settings leftovers | No slide animation for the dropdown; no folder picker for start folders; prompt segment edits are not in undo; a custom prompt costs ~100 ms at startup (a second `oh-my-posh init`); background image not built (an overlay shader can draw one) |
 | Later | SSH hosts from the vault (through Ethereon, never a credential to Etherm), tab context menu, splits, default terminal (`ITerminalHandoff`), IME position, UI Automation, splash image stripes when narrowing (reflow) |
 | Releases | Ethereon's installer (`v*`, `desktop.yml`) ships `etherm.exe` next to `ethereon.exe`; `etherm-v*` tags (`etherm.yml`) publish `Etherm-X.Y.Z-setup.exe` (NSIS, `apps/etherm/installer`) and a portable zip, never marked as the repo's latest release (Ethereon's updater reads `releases/latest`). Both installers replace a running Etherm's files by renaming them aside and restart the resident one when autostart points to their folder. Still to check with the first real tags: the runner's NSIS and the bundled `etherm.exe` |
 
@@ -131,11 +141,14 @@ Phase 5 (December 2026): Etherm inside Ethereon. Design, protocol and gaps in
 | Etherm copies Ethereon's Neovim theme (the user's reference), athanor's PxPlus style stays behind `ETHERM_STYLE=athanor` | Athanor's PxPlus look | The screenshot the user asked to match is Ethereon with the Neovim theme |
 | Fonts embedded in the exe (JetBrains Mono, Symbols Nerd Font Mono) and box/block glyphs drawn in software like xterm's customGlyphs | Installed fonts | The look doesn't depend on what's installed; the pixel clock, sigil and bars are seamless |
 | Startup work in parallel (shell thread first, Direct3D and atlases on a thread), shaders compiled in `build.rs`, EcoQoS off for the shell | Sequential init | 248 → 113 ms to the first frame; the background pwsh ran ~3x slower under EcoQoS |
+| Designs are data plus HLSL compiled when used, in the user's folder | Plugins (DLL, WASM) or more built-in options | A shader can draw anything and cannot touch files, the shell or the network; every built-in option needs a release. The risk is a shader that hangs the graphics card: hence `--check-design`, in its own process |
 | Optional spare (`etherm --resident`): a hidden, ready Etherm with pwsh at its prompt takes over the next launch | An instant prompt drawn from a cache | The cached prompt shows stale time and git status; the spare shows the real one in ~100 ms. Opt-in because it costs ~310 MB |
 | Etherm: global hotkey registered by the spare, which re-presents its pre-built window | Opening a new process faster | Creating any process costs 23 ms here (33 ms on the notebook): 100x needs no process on the hot path |
 | Etherm: first frames with WARP, then the GPU device | Waiting for the hardware device | Creating the NVIDIA device takes ~190 ms; WARP ~44 ms, with no blank frame at the switch |
 | Etherm: prompt marks from oh-my-posh's `shell_integration` | Emitting OSC 133 from the profile | The theme already knows where the prompt starts and ends; the profile stays as it was |
 | Exit with `TerminateProcess` | Normal process exit | A DLL sometimes hung on unload and left unkillable processes that locked `etherm.exe` |
+| Etherm: the default is a plain modern shell with no splash; the athanor look is a preset | Following athanor's files when they exist | That look is the user's own; a default has to make sense on any PC |
+| Etherm: the splash preview is the real grid of a new window, shrunk in the pixel shader | Drawing the splash straight into the open tab, or a smaller grid | The tab has the user's work in it, and with fewer columns the layout would not be the one that opens |
 | Etherm: `alacritty_terminal` for the emulation | Writing a VT parser and grid | The renderer is the part worth owning; a complete, tested xterm emulation is months of work |
 | Etherm: Direct3D 11 + DirectWrite, one full-screen pixel shader over a cell buffer (refterm) | wgpu, or Direct2D drawing text runs | No per-glyph geometry, no breaks per color: the frame cost does not depend on the content (0.3 ms) |
 | Etherm: Sixel stored as private-use cells (plane 16) carrying the image id in the foreground color | A separate image list anchored to lines | The image scrolls, goes to history and is erased with the text without tracking anything. Plane 15 is taken by Nerd Font's Material icons |
@@ -153,6 +166,7 @@ Phase 5 (December 2026): Etherm inside Ethereon. Design, protocol and gaps in
 | Rules as lines of text (`rm -r\|-R -f`, `path:.ssh`) | Regular expressions or a JSON per rule | They're read and edited in a textarea; the syntax fits in six lines of help |
 | What can't be analyzed (program in a variable, pipe to a shell, heredocs) is rejected in free and inspect mode, and flagged in approval | Letting it through | It's the way to hide a forbidden command |
 | Inspect mode judges each command by what it does (`intent.rs`: `oc` by verb, `curl` by method and output, `exec` into a pod by the command inside, `redis-cli` by command), and the rest by a base list | A read-only allowlist of program names | The list let `oc get secret` and `oc whoami -t` through and refused `oc exec pod -- ls`, `curl -o /dev/null` or a `/dev/tcp` port test. It's a heuristic (a GET can change a badly made API), so forbidden rules and `path:` still apply first |
+| The parser resolves what is fixed in the same line before judging: variables with a literal value assigned for sure before every use (`C=--context=x; oc $C get`), a `for` over fixed words (each value is checked), functions defined before they are called, `case`, `[[ ]]`, `$(( ))` with numbers it can prove. What is only known at run time stays unknown, and arithmetic on it is refused in Inspect (`x='a[$(cmd)]'; echo $((x))` runs `cmd`) | Treating every `$X` as unknown, or trusting any value | 285 of 723 requests that went to a person in a month only looked; most were refused for a variable or shell syntax. Variables that can change (`read`, a branch, a subshell, a pipe, `source`, namerefs) stay unknown, so a hidden command can't slip through |
 | Approve a request that only looks and let the rest of that kind through on that host for N minutes | "Allow this pattern for the session" | A pattern only matched the same text again; a time window per host covers the real case (many different queries while investigating) and ends on its own |
 | Audit in JSONL with chained HMAC | SQLite | It can be read with any editor, exported by copying the file, and the chain detects deleted or changed lines |
 | Auto-lock counts only interface use | Also counting agent requests | Otherwise, an agent could keep the vault open forever |

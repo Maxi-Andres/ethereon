@@ -62,6 +62,8 @@ pub mod flag {
 /// Estilo del glifo dentro del atlas.
 pub const BOLD: u8 = 1;
 pub const ITALIC: u8 = 2;
+/// Un icono que sigue en la celda de al lado (un espacio): ocupa las dos (ver `spills`).
+pub const SPILL: u8 = 4;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -88,7 +90,9 @@ pub struct Consts {
     /// el renderer con `Renderer::fx`.
     pub opacity: f32,
     pub dim: f32,
-    pub _pad2: [u32; 2],
+    /// Cuantos pixeles de la grilla entran en uno de la pantalla (hasta 1: sin achicar).
+    pub zoom: f32,
+    pub _pad2: u32,
 }
 
 /// Lo que view.rs decide para el cuadro ademas de las celdas (paquete B): color del cursor de
@@ -299,12 +303,24 @@ pub struct Renderer {
     /// Busca y deja su atlas en `SHARED` al cambiar de fuente (los paneles de embed.rs).
     share: bool,
     images: Option<ImageAtlas>,
+    /// Imagenes vivas (splash/live.rs): el cuadro subido de cada una, las que ya se miraron en este
+    /// cuadro y cuando toca el proximo.
+    live_n: HashMap<u32, u64>,
+    live_seen: HashMap<u32, Option<(u32, u32)>>,
+    pub live_due: Option<std::time::Duration>,
+    unpack: Vec<u32>,
     pub width: u32,
     pub height: u32,
     /// El atlas se lleno en este cuadro: hay que vaciarlo y armar el cuadro de nuevo.
     pub atlas_full: bool,
     /// La barra de titulo y el panel (ver ui.rs).
     pub(crate) ui: Ui,
+    /// Los shaders de un diseño sobre la terminal (splash/overlay.rs), y la celda del cursor del
+    /// ultimo cuadro (columna, fila, de dos celdas) que ellos miran.
+    pub over: crate::splash::overlay::Overlay,
+    pub cursor_cell: Option<(usize, usize, bool)>,
+    /// Sin ventana (`offscreen`): donde queda lo dibujado.
+    canvas: Option<ID3D11Texture2D>,
 }
 
 /// Con que dispositivo dibujar.
@@ -346,12 +362,23 @@ impl Prepared {
             let (swap, comp) = swap_chain(&self.device, &self.factory, hwnd, 0, 0)?;
             let _ = self.factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
             crate::trace::mark("swapchain");
+            self.own(Some(swap), comp)
+        }
+    }
+
+    /// Sin ventana: se dibuja en una textura (`canvas`, `read_back`). Para `--check-design`.
+    pub fn offscreen(self) -> Result<Renderer> {
+        self.own(None, None)
+    }
+
+    fn own(self, swap: Option<IDXGISwapChain1>, comp: Option<Comp>) -> Result<Renderer> {
+        {
             let Some(glyphs) = self.glyphs else { return Err(windows::core::Error::empty()) };
             let r = Renderer {
                 warp: self.warp,
                 device: self.device,
                 ctx: self.ctx,
-                swap: Some(swap),
+                swap,
                 comp,
                 fx: Fx::default(),
                 rtv: None,
@@ -366,10 +393,17 @@ impl Prepared {
                 gl: Rc::new(RefCell::new(glyphs)),
                 share: false,
                 images: None,
+                live_n: HashMap::new(),
+                live_seen: HashMap::new(),
+                live_due: None,
+                unpack: Vec::new(),
                 width: 0,
                 height: 0,
                 atlas_full: false,
                 ui: self.ui,
+                over: Default::default(),
+                cursor_cell: None,
+                canvas: None,
             };
             r.apply_aa();
             Ok(r)
@@ -424,10 +458,17 @@ impl Prepared {
             gl,
             share: true,
             images: None,
+            live_n: HashMap::new(),
+            live_seen: HashMap::new(),
+            live_due: None,
+            unpack: Vec::new(),
             width: 0,
             height: 0,
             atlas_full: false,
             ui,
+            over: Default::default(),
+            cursor_cell: None,
+            canvas: None,
         }
     }
 }
@@ -667,6 +708,13 @@ impl Renderer {
                 return Some(*o);
             }
         }
+        let (x, y) = self.place(id, img.w, img.h)?;
+        self.upload(x, y, img.w, img.h, &img.px);
+        Some((x, y))
+    }
+
+    /// Aparta lugar en el atlas de imagenes para `id` (w x h pixeles) y devuelve su origen.
+    fn place(&mut self, id: u32, iw: u32, ih: u32) -> Option<(u32, u32)> {
         if self.images.is_none() {
             self.images = unsafe { make_image_atlas(&self.device) }.ok();
         }
@@ -674,8 +722,8 @@ impl Renderer {
         // Se reserva en multiplos de la celda de imagen, para que el ultimo pedazo lea transparente,
         // con un pixel transparente alrededor (el filtro bilineal lee un vecino de mas).
         let (cw, ch) = crate::emu::IMAGE_CELL;
-        let w = img.w.div_ceil(cw) * cw + 2;
-        let h = img.h.div_ceil(ch) * ch + 2;
+        let w = iw.div_ceil(cw) * cw + 2;
+        let h = ih.div_ceil(ch) * ch + 2;
         if w > a.size || h > a.size {
             return None;
         }
@@ -688,22 +736,73 @@ impl Renderer {
         if y + h > a.size {
             // Lleno: se vacia y se vuelven a subir las que se vean.
             a.placed.clear();
+            self.live_n.clear();
             x = 0;
             y = 0;
             sh = 0;
         }
-        let mut px = vec![0u32; (w * h) as usize];
-        for row in 0..img.h as usize {
-            let at = (row + 1) * w as usize + 1;
-            px[at..at + img.w as usize].copy_from_slice(&img.px[row * img.w as usize..(row + 1) * img.w as usize]);
+        // El borde transparente y el relleno hasta la celda (la imagen va adentro, en x+1, y+1).
+        let clear = vec![0u32; (w * h) as usize];
+        unsafe {
+            let b = D3D11_BOX { left: x, top: y, front: 0, right: x + w, bottom: y + h, back: 1 };
+            self.ctx.UpdateSubresource(&a.tex, 0, Some(&b), clear.as_ptr() as *const _, w * 4, 0);
+        }
+        a.shelf = (x + w, y, sh.max(h));
+        a.placed.insert(id, (x + 1, y + 1));
+        Some((x + 1, y + 1))
+    }
+
+    fn upload(&mut self, x: u32, y: u32, w: u32, h: u32, px: &[u32]) {
+        let Some(a) = &self.images else { return };
+        if px.len() < (w * h) as usize || w == 0 || h == 0 {
+            return;
         }
         unsafe {
             let b = D3D11_BOX { left: x, top: y, front: 0, right: x + w, bottom: y + h, back: 1 };
             self.ctx.UpdateSubresource(&a.tex, 0, Some(&b), px.as_ptr() as *const _, w * 4, 0);
         }
-        a.shelf = (x + w, y, sh.max(h));
-        a.placed.insert(id, (x + 1, y + 1));
-        Some((x + 1, y + 1))
+    }
+
+    /// Empieza un cuadro: las imagenes vivas se vuelven a mirar.
+    pub fn live_begin(&mut self) {
+        self.live_seen.clear();
+        self.live_due = None;
+    }
+
+    /// Origen en el atlas del cuadro actual de la imagen viva; sube el cuadro si cambio desde el
+    /// ultimo y anota cuando toca el proximo (`live_due`).
+    pub fn live(&mut self, l: &crate::splash::live::Live) -> Option<(u32, u32)> {
+        if let Some(o) = self.live_seen.get(&l.id) {
+            return *o;
+        }
+        let o = self.live_frame(l);
+        self.live_seen.insert(l.id, o);
+        o
+    }
+
+    fn live_frame(&mut self, l: &crate::splash::live::Live) -> Option<(u32, u32)> {
+        let cur = l.current(std::time::Instant::now())?;
+        if let Some(n) = cur.next {
+            self.live_due = Some(self.live_due.map_or(n, |d| d.min(n)));
+        }
+        let (fw, fh) = (cur.frame.w, cur.frame.h);
+        let (cw, ch) = crate::emu::IMAGE_CELL;
+        // El lugar es para el tamaño en celdas de la imagen (todos sus cuadros miden eso).
+        let (w, h) = (l.cols as u32 * cw, l.rows as u32 * ch);
+        let o = match self.images.as_ref().and_then(|a| a.placed.get(&l.id)) {
+            Some(o) => *o,
+            None => self.place(l.id, w, h)?,
+        };
+        if self.live_n.get(&l.id) != Some(&cur.n) {
+            let mut buf = std::mem::take(&mut self.unpack);
+            let px = cur.frame.unpack(&mut buf);
+            if fw <= w && fh <= h {
+                self.upload(o.0, o.1, fw, fh, px);
+            }
+            self.unpack = buf;
+            self.live_n.insert(l.id, cur.n);
+        }
+        Some(o)
     }
 
     fn rasterize(&mut self) -> Result<()> {
@@ -756,11 +855,18 @@ impl Renderer {
                 // Una letra de una celda que sale del respaldo de Windows mas ancha que la celda (el
                 // signo de reemplazo de Segoe UI Symbol, que deja una UTF-8 rota): achicada hasta
                 // entrar, centrada en el alto. Si no, el recorte de la celda dejaba media letra.
-                let icon = if wide || !icon_candidate(&text) {
+                let spill = style & SPILL != 0;
+                let icon = if (wide && !spill) || !icon_candidate(&text) {
                     None
                 } else {
                     let c = text.chars().next().unwrap_or(' ');
-                    ink(&self.dwrite, &t, fmt).and_then(|(l, r)| icon_fit(c, l, r, m.cell_w as f32))
+                    ink(&self.dwrite, &t, fmt).and_then(|(l, r)| {
+                        if spill {
+                            Some(icon_spill(l, r, m.cell_w as f32, g.fonts.pad_x))
+                        } else {
+                            icon_fit(c, l, r, m.cell_w as f32)
+                        }
+                    })
                 };
                 if let Some((sx, sy, tx)) = icon {
                     // La tinta centrada (y achicada si no entra); el alto, desde el centro de la celda.
@@ -877,7 +983,9 @@ impl Renderer {
 
             let vp = D3D11_VIEWPORT { TopLeftX: 0.0, TopLeftY: 0.0, Width: self.width as f32, Height: self.height as f32, MinDepth: 0.0, MaxDepth: 1.0 };
             self.ctx.RSSetViewports(Some(&[vp]));
-            self.ctx.OMSetRenderTargets(Some(&[self.rtv.clone()]), None);
+            // Con un overlay, la terminal va a su textura y los shaders la llevan a la pantalla.
+            let over = self.over.target(&self.device, self.width, self.height);
+            self.ctx.OMSetRenderTargets(Some(&[over.clone().or_else(|| self.rtv.clone())]), None);
             self.ctx.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             self.ctx.IASetInputLayout(None);
             self.ctx.VSSetShader(&self.vs, None);
@@ -889,15 +997,99 @@ impl Renderer {
             self.ctx.Draw(3, 0);
             // Los recursos atados no pueden ser destino de Direct2D en el proximo cuadro.
             self.ctx.PSSetShaderResources(0, Some(&[None, None, None]));
-            self.ui_draw(quads)?;
-            if let Some(swap) = &self.swap {
-                // Los paneles de embed comparten el dispositivo, que deja un solo cuadro en cola:
-                // esperando el refresco, cada panel que se dibuja en la misma vuelta esperaria al
-                // anterior. Sin esperar, DWM igual compone una vez por refresco (sin cortes).
-                swap.Present(if self.share { 0 } else { 1 }, DXGI_PRESENT(0)).ok()?;
+            if let (Some(_), Some(back)) = (over, &self.rtv) {
+                self.over.run(&self.ctx, &self.vs, back);
             }
+            self.ui_draw(quads)?;
+            self.present()
+        }
+    }
+
+    unsafe fn present(&mut self) -> Result<()> {
+        if let Some(swap) = &self.swap {
+            // Los paneles de embed comparten el dispositivo, que deja un solo cuadro en cola:
+            // esperando el refresco, cada panel que se dibuja en la misma vuelta esperaria al
+            // anterior. Sin esperar, DWM igual compone una vez por refresco (sin cortes).
+            let r = swap.Present(if self.share { 0 } else { 1 }, DXGI_PRESENT(0));
+            r.ok()?;
+            self.over.hidden = r == windows::Win32::Foundation::DXGI_STATUS_OCCLUDED;
         }
         Ok(())
+    }
+
+    /// Solo un cuadro nuevo del overlay, sobre la terminal del ultimo `draw`. false: no se puede (no
+    /// hay overlay, cambio el tamaño): hay que dibujar todo.
+    pub fn draw_over(&mut self, quads: &[Quad]) -> Result<bool> {
+        let Some(back) = self.rtv.clone().filter(|_| self.over.ready(self.width, self.height)) else { return Ok(false) };
+        unsafe {
+            let vp = D3D11_VIEWPORT { TopLeftX: 0.0, TopLeftY: 0.0, Width: self.width as f32, Height: self.height as f32, MinDepth: 0.0, MaxDepth: 1.0 };
+            self.ctx.RSSetViewports(Some(&[vp]));
+            self.over.run(&self.ctx, &self.vs, &back);
+            self.ui_draw(quads)?;
+            self.present()?;
+        }
+        Ok(true)
+    }
+
+    /// Le dice al overlay donde quedaron la grilla y el cursor del ultimo `view::build`.
+    pub fn place_over(&mut self, c: &Consts, scale: f32) {
+        // La vista previa de settings va achicada.
+        let z = if c.zoom > 0.0 { c.zoom } else { 1.0 };
+        let cell = [c.cell[0] as f32 * z, c.cell[1] as f32 * z];
+        let (x, y) = (c.origin[0] as f32, c.origin[1] as f32);
+        let cursor = self.cursor_cell.map(|(col, row, wide)| [x + col as f32 * cell[0], y + row as f32 * cell[1], cell[0] * if wide { 2.0 } else { 1.0 }, cell[1]]);
+        self.over.place([x, y, x + c.grid[0] as f32 * cell[0], y + c.grid[1] as f32 * cell[1]], cell, scale, cursor);
+    }
+
+    /// Sin ventana: el tamaño de lo que se dibuja.
+    pub fn canvas(&mut self, w: u32, h: u32) -> Result<()> {
+        let d = D3D11_TEXTURE2D_DESC {
+            Width: w,
+            Height: h,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
+            ..Default::default()
+        };
+        unsafe {
+            let (mut t, mut rtv) = (None, None);
+            self.device.CreateTexture2D(&d, None, Some(&mut t))?;
+            let t: ID3D11Texture2D = t.ok_or_else(windows::core::Error::empty)?;
+            self.device.CreateRenderTargetView(&t, None, Some(&mut rtv))?;
+            (self.canvas, self.rtv, self.width, self.height) = (Some(t), rtv, w, h);
+        }
+        Ok(())
+    }
+
+    /// Lo dibujado en `canvas`, opaco. Espera a la placa de video.
+    pub fn read_back(&self) -> Result<crate::splash::style::Img> {
+        let Some(src) = &self.canvas else { return Err(windows::core::Error::empty()) };
+        unsafe {
+            let mut d = D3D11_TEXTURE2D_DESC::default();
+            src.GetDesc(&mut d);
+            (d.Usage, d.BindFlags, d.CPUAccessFlags) = (D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ.0 as u32);
+            let mut t = None;
+            self.device.CreateTexture2D(&d, None, Some(&mut t))?;
+            let t: ID3D11Texture2D = t.ok_or_else(windows::core::Error::empty)?;
+            self.ctx.CopyResource(&t, src);
+            let mut m = D3D11_MAPPED_SUBRESOURCE::default();
+            self.ctx.Map(&t, 0, D3D11_MAP_READ, 0, Some(&mut m))?;
+            let mut px = Vec::with_capacity((d.Width * d.Height) as usize);
+            for y in 0..d.Height as usize {
+                let row = std::slice::from_raw_parts((m.pData as *const u8).add(y * m.RowPitch as usize) as *const u32, d.Width as usize);
+                px.extend(row.iter().map(|p| p | 0xFF00_0000));
+            }
+            self.ctx.Unmap(&t, 0);
+            Ok(crate::splash::style::Img { w: d.Width, h: d.Height, px })
+        }
+    }
+
+    /// Espera a que la placa de video termine lo que tiene pendiente.
+    pub fn finish(&self) {
+        let _ = self.read_back();
     }
 
     pub fn atlas_cols(&self) -> u32 {
@@ -944,6 +1136,28 @@ fn icon_fit(c: char, l: f32, r: f32, cell_w: f32) -> Option<(f32, f32, f32)> {
     let s = (cell_w / ink).min(1.0);
     let sy = if (0xE0B0..=0xE0D7).contains(&(c as u32)) { 1.0 } else { s };
     Some((s, sy, (cell_w - ink * s) / 2.0 - l * s))
+}
+
+/// Si el icono `c` puede seguir en la celda de al lado cuando es un espacio, como en Windows
+/// Terminal y WezTerm: asi sale del tamaño de la letra (el gato de GitHub de oh-my-posh) y no
+/// achicado a una celda. Los separadores de powerline no: tienen que tocar los bordes de la suya.
+pub fn spills(c: char) -> bool {
+    let v = c as u32;
+    let mut b = [0u8; 4];
+    icon_candidate(c.encode_utf8(&mut b)) && !(0xE0B0..=0xE0D7).contains(&v) && !crate::glyphs::is_custom(c)
+}
+
+/// Donde va un icono que puede usar dos celdas (la suya y un espacio): en su lugar, como lo
+/// pone la fuente (con el corrimiento `pad` de la celda), y entero. Solo si asi se sale de las
+/// dos, centrado y achicado hasta entrar.
+fn icon_spill(l: f32, r: f32, cell_w: f32, pad: f32) -> (f32, f32, f32) {
+    let two = 2.0 * cell_w;
+    if l + pad >= -0.5 && r + pad <= two + 0.5 {
+        return (1.0, 1.0, pad);
+    }
+    let ink = (r - l).max(1.0);
+    let s = (two / ink).min(1.0);
+    (s, s, (two - ink * s) / 2.0 - l * s)
 }
 
 /// Escala para que un avance de `adv` pixeles entre en la celda: 1 si entra o pasa el borde hasta
@@ -1108,11 +1322,13 @@ fn describe_feature(tag: &str) -> Option<String> {
 /// px CSS a la izquierda de la ventana y 46 + 12 + 1 + 10 desde arriba (ver chrome.rs), que a
 /// 125 % no son pixeles enteros. En vertical eso da justo lo medido en la captura (0,75 px); en
 /// horizontal la captura dice 0,3 px y no -0,25: se suma la diferencia cuando la escala deja
-/// fracciones.
+/// fracciones. Vale para la grilla de una ventana con su barra: en otro lado (un panel de embed, la
+/// vista previa, `--check-design`) no hay con que compararse y la imagen va justo en sus celdas.
 fn image_offset(origin: [u32; 2], s: f32) -> [f32; 2] {
     let (x, y) = (25.0 * s, 69.0 * s);
     let fudge = if x.fract() != 0.0 { 0.55 } else { 0.0 };
-    [origin[0] as f32 - x + fudge, origin[1] as f32 - y]
+    let o = [origin[0] as f32 - x + fudge, origin[1] as f32 - y];
+    if o.iter().all(|v| v.abs() < 2.0) { o } else { [0.0; 2] }
 }
 
 pub(crate) unsafe fn buffer(device: &ID3D11Device, size: u32, bind: D3D11_BIND_FLAG, misc: u32, stride: u32) -> Result<ID3D11Buffer> {
@@ -1147,7 +1363,7 @@ unsafe fn compile(entry: &str, target: &str) -> Result<Vec<u8>> {
     compile_src(SHADER, entry, target)
 }
 
-unsafe fn compile_src(src: &str, entry: &str, target: &str) -> Result<Vec<u8>> {
+pub(crate) unsafe fn compile_src(src: &str, entry: &str, target: &str) -> Result<Vec<u8>> {
     let mut code = None;
     let mut errors = None;
     let entry = std::ffi::CString::new(entry).unwrap();
@@ -1548,6 +1764,10 @@ mod tests {
         assert_eq!(icon_fit('\u{F408}', 0.0, 20.0, 10.0), Some((0.5, 0.5, 0.0)));
         // Powerline: mas angosto, el mismo alto.
         assert_eq!(icon_fit('\u{E0B0}', 0.0, 20.0, 10.0), Some((0.5, 1.0, 0.0)));
+        // Seguido de un espacio: entero, en su lugar; achicado solo si no entra en dos celdas.
+        assert!(spills('\u{F408}') && spills('\u{E0A0}') && !spills('\u{E0B0}') && !spills('a') && !spills('\u{2500}'));
+        assert_eq!(icon_spill(0.0, 16.0, 10.0, 1.0), (1.0, 1.0, 1.0));
+        assert_eq!(icon_spill(-2.0, 38.0, 10.0, 0.0), (0.5, 0.5, 1.0));
         unsafe {
             let dw: IDWriteFactory2 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).unwrap();
             let emb = embedded(&dw);

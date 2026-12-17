@@ -366,11 +366,13 @@
       return;
     }
     const ch = channel();
+    live.early = [];
     try {
       fit.fit();
       const [c, r] = [term.cols, term.rows];
       opened(await api.termOpen(live.me().host, c, r, ch), c, r);
     } catch (e) {
+      live.early = undefined;
       term.writeln(`\x1b[31m${errText(e)}\x1b[0m \x1b[2m${pretty(prefs.binds.refresh)} tries again\x1b[0m`);
       live.me().error = errText(e);
       setAlive(false);
@@ -386,6 +388,13 @@
     live.me().sid = sid;
     live.me().connecting = false;
     live.me().error = undefined;
+    // La ConPTY arranca preguntando donde esta el cursor (ESC[6n, portable-pty la abre con
+    // PSEUDOCONSOLE_INHERIT_CURSOR) y xterm contesta antes de que haya id. Si esa respuesta
+    // se perdia, la shell creia estar en la fila de arriba: al volver a abrir, con lo de antes
+    // en pantalla, el prompt y lo escrito pisaban esas lineas.
+    const early = live.early;
+    live.early = undefined;
+    if (early?.length) api.termWrite(sid, early.join("")).catch(() => {});
     // Sesion nueva y viva: si la anterior habia quedado como terminada, ya no.
     setAlive(true);
     if (term.cols !== cols || term.rows !== rows) api.termResize(sid, term.cols, term.rows).catch(() => {});
@@ -425,11 +434,13 @@
 
   async function connectLocal() {
     const live = L;
+    live.early = [];
     try {
       fit.fit();
       const [c, r] = [term.cols, term.rows];
       opened(await api.termOpenLocal(live.me().local!, c, r, live.me().cwd ?? null, tagOf(live.me()), channel()), c, r);
     } catch (e) {
+      live.early = undefined;
       term.writeln(`\x1b[31m${errText(e)}\x1b[0m \x1b[2m${pretty(prefs.binds.refresh)} tries again\x1b[0m`);
       live.me().error = errText(e);
       setAlive(false);
@@ -571,7 +582,11 @@
     t.attachCustomKeyEventHandler((e) => live.keys(e));
     t.onSelectionChange(() => live.selection());
     t.onData((d) => {
-      if (!live.id || live.replaying) return;
+      if (live.replaying) return;
+      if (!live.id) {
+        live.early?.push(d);
+        return;
+      }
       live.sug?.input(d);
       api.termWrite(live.id, d);
     });

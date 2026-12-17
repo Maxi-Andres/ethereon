@@ -24,6 +24,8 @@ export interface Live {
   keys: (e: KeyboardEvent) => boolean;
   selection: () => void;
   parked: boolean;
+  /** Lo que la terminal genero mientras se abria la sesion (todavia sin id); se manda al abrir. */
+  early?: string[];
   /** El resaltado de sintaxis de esta terminal (ver lib/highlight.ts). */
   hl?: import("./highlight").Highlighter;
   /** Las sugerencias en gris de esta terminal (ver lib/suggest.ts). */

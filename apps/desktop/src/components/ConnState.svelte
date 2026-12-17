@@ -4,7 +4,10 @@
   // caida, el tramo final queda cortado en rojo y hay un boton para reintentar.
   // La flechita despliega el registro de la conexion: que paso, y lo que dijo el servidor
   // (Tailscale SSH manda ahi el link para autorizar el login y espera hasta que se abra).
-  import { ChevronDown, Monitor, RotateCw, SquareTerminal } from "@lucide/svelte";
+  // Caida, "View output" (o la rueda del mouse encima) la achica a una pastilla en la esquina:
+  // lo que la shell imprimio antes del corte (un show en un router) se puede scrollear,
+  // seleccionar y copiar. La pastilla mantiene Retry y vuelve a mostrar todo.
+  import { ChevronDown, Eye, Maximize2, Monitor, RotateCw, SquareTerminal } from "@lucide/svelte";
   import Logo from "./Logo.svelte";
   import { hostIcon } from "../lib/icons";
   import { slide } from "svelte/transition";
@@ -44,6 +47,18 @@
   let open = $state(false);
   let box: HTMLDivElement | undefined = $state();
 
+  // Achicada para ver la salida. Al reconectar vuelve a estar entera para el proximo corte.
+  let peek = $state(false);
+  $effect(() => {
+    if (!dead) peek = false;
+  });
+  const ended = $derived(m.local ? "The shell ended" : "Disconnected");
+
+  /** La rueda sobre el cartel es querer ver lo de atras (salvo dentro del registro). */
+  function onwheel(e: WheelEvent) {
+    if (dead && !box?.contains(e.target as Node)) peek = true;
+  }
+
   // Si el servidor dice algo mientras conecta (un link para autorizar), se abre solo.
   let told = 0;
   $effect(() => {
@@ -70,8 +85,18 @@
   }
 </script>
 
-{#if shown}
-  <div class="conn" class:dead transition:fadeQuick>
+{#if shown && dead && peek}
+  <div class="peek" transition:fadeQuick>
+    <span class="dot"></span>
+    <span class="ptext ellipsis">{ended}</span>
+    <button class="pretry" onclick={onretry}>
+      <RotateCw size={12} />{m.local ? "Restart" : "Retry"}
+      <span class="key">{pretty(prefs.binds.refresh)}</span>
+    </button>
+    <button class="pmore" title="Show details" aria-label="Show details" onclick={() => (peek = false)}><Maximize2 size={12} /></button>
+  </div>
+{:else if shown}
+  <div class="conn" class:dead transition:fadeQuick {onwheel}>
     <div class="path">
       {#each nodes as n, i (i)}
         {#if i > 0}
@@ -87,7 +112,7 @@
     </div>
     <div class="msg">
       {#if dead}
-        {m.local ? "The shell ended" : "Disconnected"}
+        {ended}
       {:else}
         Connecting…
       {/if}
@@ -101,6 +126,9 @@
           <button class="retry" onclick={onretry}>
             <RotateCw size={13} />{m.local ? "Restart" : "Retry"}
             <span class="key">{pretty(prefs.binds.refresh)}</span>
+          </button>
+          <button class="logs" title="Hide this to scroll, select and copy what it printed" onclick={() => (peek = true)}>
+            <Eye size={13} />View output
           </button>
         {/if}
         {#if hasLog}
@@ -349,6 +377,64 @@
     color: var(--accent);
     text-decoration: underline;
     text-underline-offset: 2px;
+  }
+  /* Achicada: arriba a la derecha, sin tapar la salida (deja libre la barra de scroll). */
+  .peek {
+    position: absolute;
+    top: 10px;
+    right: 22px;
+    z-index: 4;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    max-width: calc(100% - 44px);
+    height: 30px;
+    padding: 0 3px 0 12px;
+    border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--line-strong));
+    border-radius: 999px;
+    background: var(--panel);
+    font-size: 12px;
+  }
+  .dot {
+    flex: none;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--danger);
+  }
+  .ptext {
+    color: var(--danger);
+  }
+  .pretry,
+  .pmore {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 24px;
+    border-radius: 999px;
+    color: var(--text-2);
+    transition:
+      color 0.15s,
+      background 0.15s;
+  }
+  .pretry {
+    padding: 0 9px;
+    border: 1px solid var(--line-strong);
+    background: var(--panel-2);
+    color: var(--text);
+    font-weight: 600;
+  }
+  .pretry:hover {
+    border-color: var(--accent);
+  }
+  .pmore {
+    justify-content: center;
+    width: 24px;
+  }
+  .pmore:hover {
+    background: var(--panel-2);
+    color: var(--text);
   }
   @keyframes march {
     to {

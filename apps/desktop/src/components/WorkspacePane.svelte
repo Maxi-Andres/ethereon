@@ -492,6 +492,9 @@
     pointer-events: auto;
     border-radius: var(--radius);
   }
+  .state :global(.peek) {
+    pointer-events: auto;
+  }
   /* La terminal de adentro ya trae su margen de 6 px; a la izquierda lo da la lista. */
   .member :global(.pane) {
     padding-top: 0;

@@ -26,7 +26,7 @@
 use regex::Regex;
 use serde::Serialize;
 use std::io;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -55,6 +55,11 @@ pub trait Link: Send {
 /// termine la lectura en curso. Con 50 ms se notaba al escribir rapido (las teclas se
 /// encolaban); con 5 ms no se nota y el hilo lector igual duerme en el puerto (la lectura
 /// vuelve apenas llega un byte, no espera los 5 ms).
+///
+/// Pero esperar a que termine la lectura no alcanza: el hilo lector larga la siguiente
+/// enseguida y Windows no garantiza el turno, asi que una tecla podia perder contra muchas
+/// lecturas seguidas (medio segundo entre escribir y ver el eco). Por eso quien escribe
+/// avisa antes (`Conn::writing`) y el lector no empieza otra lectura hasta que termine.
 const READ_WAIT: Duration = Duration::from_millis(5);
 
 struct Port(Box<dyn serialport::SerialPort>);
@@ -322,6 +327,8 @@ pub struct Conn {
     next_tap: AtomicU64,
     closed: Arc<AtomicBool>,
     history: Arc<Mutex<History>>,
+    /// Cuantos estan por escribir (o mandando un Break): el lector les deja el puerto.
+    writing: Arc<AtomicUsize>,
     /// Los comandos del agente van de a uno; `ready` y `exec` lo toman.
     turn: Mutex<()>,
     pub last_used: Mutex<Instant>,
@@ -354,16 +361,31 @@ impl Drop for Tap {
 #[derive(Debug)]
 pub struct Closed;
 
+/// Mientras vive, el hilo lector no empieza lecturas nuevas.
+struct WriteTurn<'a>(&'a AtomicUsize);
+
+impl Drop for WriteTurn<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 impl Conn {
     pub fn new(link: Box<dyn Link>) -> io::Result<Conn> {
         let mut reader = link.try_clone()?;
         let taps: Taps = Default::default();
         let closed = Arc::new(AtomicBool::new(false));
         let history: Arc<Mutex<History>> = Default::default();
-        let (t, c, hist) = (taps.clone(), closed.clone(), history.clone());
+        let writing = Arc::new(AtomicUsize::new(0));
+        let (t, c, hist, w) = (taps.clone(), closed.clone(), history.clone(), writing.clone());
         std::thread::Builder::new().name("serial-reader".into()).spawn(move || {
             let mut buf = [0u8; 4096];
             while !c.load(Ordering::SeqCst) {
+                // Alguien escribe: no se larga otra lectura hasta que termine (ver READ_WAIT).
+                if w.load(Ordering::Acquire) > 0 {
+                    std::thread::sleep(Duration::from_millis(1));
+                    continue;
+                }
                 match reader.read(&mut buf) {
                     Ok(0) => {}
                     Ok(n) => {
@@ -386,6 +408,7 @@ impl Conn {
             next_tap: AtomicU64::new(1),
             closed,
             history,
+            writing,
             turn: Mutex::new(()),
             last_used: Mutex::new(Instant::now()),
         })
@@ -418,6 +441,7 @@ impl Conn {
             return Err(io::Error::new(io::ErrorKind::BrokenPipe, "the serial port is closed"));
         }
         self.touch();
+        let _turn = self.write_turn();
         let mut w = self.writer.lock().unwrap();
         w.set_break(true)?;
         std::thread::sleep(dur);
@@ -447,7 +471,14 @@ impl Conn {
             return Err(io::Error::new(io::ErrorKind::BrokenPipe, "the serial port is closed"));
         }
         self.touch();
+        let _turn = self.write_turn();
         self.writer.lock().unwrap().write(data)
+    }
+
+    /// Le pide el puerto al hilo lector mientras dure (ver READ_WAIT).
+    fn write_turn(&self) -> WriteTurn<'_> {
+        self.writing.fetch_add(1, Ordering::AcqRel);
+        WriteTurn(&self.writing)
     }
 
     pub fn is_closed(&self) -> bool {
@@ -1279,5 +1310,41 @@ mod tests {
         let none = listen(&conn, got.cursor, Duration::from_millis(400), Duration::from_millis(100), 4096).unwrap();
         assert!(none.data.is_empty());
         assert!(t.elapsed() >= Duration::from_millis(390));
+    }
+
+    /// Como el puerto de Windows: una operacion por vez, y cada lectura ocupa el puerto hasta
+    /// `READ_WAIT` aunque no llegue nada.
+    #[derive(Clone)]
+    struct OneAtATime(Arc<Mutex<()>>);
+
+    impl Link for OneAtATime {
+        fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
+            let _port = self.0.lock().unwrap();
+            std::thread::sleep(READ_WAIT);
+            Ok(0)
+        }
+        fn write(&mut self, _data: &[u8]) -> io::Result<()> {
+            let _port = self.0.lock().unwrap();
+            Ok(())
+        }
+        fn try_clone(&self) -> io::Result<Box<dyn Link>> {
+            Ok(Box::new(self.clone()))
+        }
+    }
+
+    #[test]
+    fn a_key_does_not_wait_behind_the_reads() {
+        // El lector largaba una lectura detras de otra y la tecla podia perder el turno muchas
+        // veces seguidas (medio segundo hasta ver el eco). Ahora le deja el puerto.
+        let conn = Conn::new(Box::new(OneAtATime(Arc::new(Mutex::new(()))))).unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        let mut worst = Duration::ZERO;
+        for _ in 0..40 {
+            let t = Instant::now();
+            conn.write(b"s").unwrap();
+            worst = worst.max(t.elapsed());
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        assert!(worst < Duration::from_millis(100), "una tecla tardo {worst:?}");
     }
 }

@@ -26,4 +26,4 @@ pub mod info;
 pub mod style;
 
 pub use athanor::*;
-pub use fetch::start;
+pub use fetch::{redo, start, Redo};

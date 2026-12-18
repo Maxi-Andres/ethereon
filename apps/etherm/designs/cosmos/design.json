@@ -1,0 +1,8361 @@
+{
+ "name": "Cosmos",
+ "about": "Gargantua, ray traced every frame and drawn in fine dots with the theme's colors, next to a clock and the machine's data. The camera drifts, the disk turns, dust swirls around and is swallowed on Enter; it eats what you type and glows while it does; an astronaut floats around the terminal.",
+ "$layout": "Written by layout.py: one version per window size, so the black hole always takes the room there is.",
+ "splash": {
+  "min": [
+   60,
+   22
+  ],
+  "layers": [
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     53,
+     33
+    ],
+    "from": [
+     110,
+     36
+    ],
+    "upto": [
+     139,
+     43
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     59,
+     3
+    ],
+    "size": [
+     40,
+     5
+    ],
+    "from": [
+     110,
+     36
+    ],
+    "upto": [
+     139,
+     43
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     59,
+     9
+    ],
+    "from": [
+     110,
+     36
+    ],
+    "upto": [
+     139,
+     43
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     59,
+     10
+    ],
+    "from": [
+     110,
+     36
+    ],
+    "upto": [
+     139,
+     43
+    ],
+    "color": "dim",
+    "text": "{title.user}{#accent}@{#dim}{title.host}  ·  {moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "info",
+    "at": [
+     59,
+     12
+    ],
+    "from": [
+     110,
+     36
+    ],
+    "upto": [
+     139,
+     43
+    ],
+    "modules": [
+     {
+      "type": "box",
+      "format": " Hardware "
+     },
+     {
+      "type": "host",
+      "key": "󰌢  PC",
+      "format": "{name}"
+     },
+     {
+      "type": "cpu",
+      "key": "{tree}󰻠 ",
+      "format": "{name}"
+     },
+     {
+      "type": "gpu",
+      "key": "{tree}󰍹 ",
+      "format": "{name}"
+     },
+     {
+      "type": "memory",
+      "key": "{tree}󰑭 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "disk",
+      "key": "{tree}󰋊 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "end"
+     },
+     {
+      "type": "break"
+     },
+     {
+      "type": "box",
+      "format": " Software "
+     },
+     {
+      "type": "os",
+      "key": "  OS",
+      "format": "{name}"
+     },
+     {
+      "type": "kernel",
+      "key": "{tree}󰌽 ",
+      "format": "{version}"
+     },
+     {
+      "type": "packages",
+      "key": "{tree}󰏗 ",
+      "format": "{count} programs"
+     },
+     {
+      "type": "shell",
+      "key": "{tree}󰞷 ",
+      "format": "{name} {version}"
+     },
+     {
+      "type": "end"
+     }
+    ],
+    "style": {
+     "key_color": "accent",
+     "value_color": "fg",
+     "title_color": "fg",
+     "box_color": "dim",
+     "box_style": "round",
+     "box_sides": true,
+     "box_width": 50,
+     "title_align": "left",
+     "tree": "round",
+     "separator": "  "
+    }
+   },
+   {
+    "type": "box",
+    "at": [
+     59,
+     27
+    ],
+    "size": [
+     50,
+     7
+    ],
+    "from": [
+     110,
+     36
+    ],
+    "upto": [
+     139,
+     43
+    ],
+    "title": "{#fg}Gargantua",
+    "style": "round",
+    "color": "dim"
+   },
+   {
+    "at": [
+     61,
+     28
+    ],
+    "from": [
+     110,
+     36
+    ],
+    "upto": [
+     139,
+     43
+    ],
+    "color": "accent",
+    "text": [
+     "󰔟  Awake",
+     "󰽥  Moon",
+     "󰖙  Hour",
+     "󰇧  Earth"
+    ]
+   },
+   {
+    "at": [
+     71,
+     28
+    ],
+    "from": [
+     110,
+     36
+    ],
+    "upto": [
+     139,
+     43
+    ],
+    "text": [
+     "{uptime.pretty}",
+     "{moon.lit} lit",
+     "{planet.hour}"
+    ]
+   },
+   {
+    "type": "image",
+    "at": [
+     71,
+     31
+    ],
+    "size": [
+     16,
+     1
+    ],
+    "from": [
+     110,
+     36
+    ],
+    "upto": [
+     139,
+     43
+    ],
+    "shader": "readout.hlsl",
+    "fps": 8,
+    "params": {
+     "MODE": 1,
+     "TEXT": 1
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     61,
+     32
+    ],
+    "from": [
+     110,
+     36
+    ],
+    "upto": [
+     139,
+     43
+    ],
+    "color": "dim",
+    "text": "An hour down here is seven years up there."
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     53,
+     41
+    ],
+    "from": [
+     110,
+     44
+    ],
+    "upto": [
+     139,
+     53
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     59,
+     7
+    ],
+    "size": [
+     40,
+     5
+    ],
+    "from": [
+     110,
+     44
+    ],
+    "upto": [
+     139,
+     53
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     59,
+     13
+    ],
+    "from": [
+     110,
+     44
+    ],
+    "upto": [
+     139,
+     53
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     59,
+     14
+    ],
+    "from": [
+     110,
+     44
+    ],
+    "upto": [
+     139,
+     53
+    ],
+    "color": "dim",
+    "text": "{title.user}{#accent}@{#dim}{title.host}  ·  {moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "info",
+    "at": [
+     59,
+     16
+    ],
+    "from": [
+     110,
+     44
+    ],
+    "upto": [
+     139,
+     53
+    ],
+    "modules": [
+     {
+      "type": "box",
+      "format": " Hardware "
+     },
+     {
+      "type": "host",
+      "key": "󰌢  PC",
+      "format": "{name}"
+     },
+     {
+      "type": "cpu",
+      "key": "{tree}󰻠 ",
+      "format": "{name}"
+     },
+     {
+      "type": "gpu",
+      "key": "{tree}󰍹 ",
+      "format": "{name}"
+     },
+     {
+      "type": "memory",
+      "key": "{tree}󰑭 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "disk",
+      "key": "{tree}󰋊 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "end"
+     },
+     {
+      "type": "break"
+     },
+     {
+      "type": "box",
+      "format": " Software "
+     },
+     {
+      "type": "os",
+      "key": "  OS",
+      "format": "{name}"
+     },
+     {
+      "type": "kernel",
+      "key": "{tree}󰌽 ",
+      "format": "{version}"
+     },
+     {
+      "type": "packages",
+      "key": "{tree}󰏗 ",
+      "format": "{count} programs"
+     },
+     {
+      "type": "shell",
+      "key": "{tree}󰞷 ",
+      "format": "{name} {version}"
+     },
+     {
+      "type": "end"
+     }
+    ],
+    "style": {
+     "key_color": "accent",
+     "value_color": "fg",
+     "title_color": "fg",
+     "box_color": "dim",
+     "box_style": "round",
+     "box_sides": true,
+     "box_width": 50,
+     "title_align": "left",
+     "tree": "round",
+     "separator": "  "
+    }
+   },
+   {
+    "type": "box",
+    "at": [
+     59,
+     31
+    ],
+    "size": [
+     50,
+     7
+    ],
+    "from": [
+     110,
+     44
+    ],
+    "upto": [
+     139,
+     53
+    ],
+    "title": "{#fg}Gargantua",
+    "style": "round",
+    "color": "dim"
+   },
+   {
+    "at": [
+     61,
+     32
+    ],
+    "from": [
+     110,
+     44
+    ],
+    "upto": [
+     139,
+     53
+    ],
+    "color": "accent",
+    "text": [
+     "󰔟  Awake",
+     "󰽥  Moon",
+     "󰖙  Hour",
+     "󰇧  Earth"
+    ]
+   },
+   {
+    "at": [
+     71,
+     32
+    ],
+    "from": [
+     110,
+     44
+    ],
+    "upto": [
+     139,
+     53
+    ],
+    "text": [
+     "{uptime.pretty}",
+     "{moon.lit} lit",
+     "{planet.hour}"
+    ]
+   },
+   {
+    "type": "image",
+    "at": [
+     71,
+     35
+    ],
+    "size": [
+     16,
+     1
+    ],
+    "from": [
+     110,
+     44
+    ],
+    "upto": [
+     139,
+     53
+    ],
+    "shader": "readout.hlsl",
+    "fps": 8,
+    "params": {
+     "MODE": 1,
+     "TEXT": 1
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     61,
+     36
+    ],
+    "from": [
+     110,
+     44
+    ],
+    "upto": [
+     139,
+     53
+    ],
+    "color": "dim",
+    "text": "An hour down here is seven years up there."
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     53,
+     51
+    ],
+    "from": [
+     110,
+     54
+    ],
+    "upto": [
+     139,
+     65
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     59,
+     12
+    ],
+    "size": [
+     40,
+     5
+    ],
+    "from": [
+     110,
+     54
+    ],
+    "upto": [
+     139,
+     65
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     59,
+     18
+    ],
+    "from": [
+     110,
+     54
+    ],
+    "upto": [
+     139,
+     65
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     59,
+     19
+    ],
+    "from": [
+     110,
+     54
+    ],
+    "upto": [
+     139,
+     65
+    ],
+    "color": "dim",
+    "text": "{title.user}{#accent}@{#dim}{title.host}  ·  {moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "info",
+    "at": [
+     59,
+     21
+    ],
+    "from": [
+     110,
+     54
+    ],
+    "upto": [
+     139,
+     65
+    ],
+    "modules": [
+     {
+      "type": "box",
+      "format": " Hardware "
+     },
+     {
+      "type": "host",
+      "key": "󰌢  PC",
+      "format": "{name}"
+     },
+     {
+      "type": "cpu",
+      "key": "{tree}󰻠 ",
+      "format": "{name}"
+     },
+     {
+      "type": "gpu",
+      "key": "{tree}󰍹 ",
+      "format": "{name}"
+     },
+     {
+      "type": "memory",
+      "key": "{tree}󰑭 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "disk",
+      "key": "{tree}󰋊 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "end"
+     },
+     {
+      "type": "break"
+     },
+     {
+      "type": "box",
+      "format": " Software "
+     },
+     {
+      "type": "os",
+      "key": "  OS",
+      "format": "{name}"
+     },
+     {
+      "type": "kernel",
+      "key": "{tree}󰌽 ",
+      "format": "{version}"
+     },
+     {
+      "type": "packages",
+      "key": "{tree}󰏗 ",
+      "format": "{count} programs"
+     },
+     {
+      "type": "shell",
+      "key": "{tree}󰞷 ",
+      "format": "{name} {version}"
+     },
+     {
+      "type": "end"
+     }
+    ],
+    "style": {
+     "key_color": "accent",
+     "value_color": "fg",
+     "title_color": "fg",
+     "box_color": "dim",
+     "box_style": "round",
+     "box_sides": true,
+     "box_width": 50,
+     "title_align": "left",
+     "tree": "round",
+     "separator": "  "
+    }
+   },
+   {
+    "type": "box",
+    "at": [
+     59,
+     36
+    ],
+    "size": [
+     50,
+     7
+    ],
+    "from": [
+     110,
+     54
+    ],
+    "upto": [
+     139,
+     65
+    ],
+    "title": "{#fg}Gargantua",
+    "style": "round",
+    "color": "dim"
+   },
+   {
+    "at": [
+     61,
+     37
+    ],
+    "from": [
+     110,
+     54
+    ],
+    "upto": [
+     139,
+     65
+    ],
+    "color": "accent",
+    "text": [
+     "󰔟  Awake",
+     "󰽥  Moon",
+     "󰖙  Hour",
+     "󰇧  Earth"
+    ]
+   },
+   {
+    "at": [
+     71,
+     37
+    ],
+    "from": [
+     110,
+     54
+    ],
+    "upto": [
+     139,
+     65
+    ],
+    "text": [
+     "{uptime.pretty}",
+     "{moon.lit} lit",
+     "{planet.hour}"
+    ]
+   },
+   {
+    "type": "image",
+    "at": [
+     71,
+     40
+    ],
+    "size": [
+     16,
+     1
+    ],
+    "from": [
+     110,
+     54
+    ],
+    "upto": [
+     139,
+     65
+    ],
+    "shader": "readout.hlsl",
+    "fps": 8,
+    "params": {
+     "MODE": 1,
+     "TEXT": 1
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     61,
+     41
+    ],
+    "from": [
+     110,
+     54
+    ],
+    "upto": [
+     139,
+     65
+    ],
+    "color": "dim",
+    "text": "An hour down here is seven years up there."
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     53,
+     63
+    ],
+    "from": [
+     110,
+     66
+    ],
+    "upto": [
+     139,
+     1000
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     59,
+     18
+    ],
+    "size": [
+     40,
+     5
+    ],
+    "from": [
+     110,
+     66
+    ],
+    "upto": [
+     139,
+     1000
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     59,
+     24
+    ],
+    "from": [
+     110,
+     66
+    ],
+    "upto": [
+     139,
+     1000
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     59,
+     25
+    ],
+    "from": [
+     110,
+     66
+    ],
+    "upto": [
+     139,
+     1000
+    ],
+    "color": "dim",
+    "text": "{title.user}{#accent}@{#dim}{title.host}  ·  {moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "info",
+    "at": [
+     59,
+     27
+    ],
+    "from": [
+     110,
+     66
+    ],
+    "upto": [
+     139,
+     1000
+    ],
+    "modules": [
+     {
+      "type": "box",
+      "format": " Hardware "
+     },
+     {
+      "type": "host",
+      "key": "󰌢  PC",
+      "format": "{name}"
+     },
+     {
+      "type": "cpu",
+      "key": "{tree}󰻠 ",
+      "format": "{name}"
+     },
+     {
+      "type": "gpu",
+      "key": "{tree}󰍹 ",
+      "format": "{name}"
+     },
+     {
+      "type": "memory",
+      "key": "{tree}󰑭 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "disk",
+      "key": "{tree}󰋊 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "end"
+     },
+     {
+      "type": "break"
+     },
+     {
+      "type": "box",
+      "format": " Software "
+     },
+     {
+      "type": "os",
+      "key": "  OS",
+      "format": "{name}"
+     },
+     {
+      "type": "kernel",
+      "key": "{tree}󰌽 ",
+      "format": "{version}"
+     },
+     {
+      "type": "packages",
+      "key": "{tree}󰏗 ",
+      "format": "{count} programs"
+     },
+     {
+      "type": "shell",
+      "key": "{tree}󰞷 ",
+      "format": "{name} {version}"
+     },
+     {
+      "type": "end"
+     }
+    ],
+    "style": {
+     "key_color": "accent",
+     "value_color": "fg",
+     "title_color": "fg",
+     "box_color": "dim",
+     "box_style": "round",
+     "box_sides": true,
+     "box_width": 50,
+     "title_align": "left",
+     "tree": "round",
+     "separator": "  "
+    }
+   },
+   {
+    "type": "box",
+    "at": [
+     59,
+     42
+    ],
+    "size": [
+     50,
+     7
+    ],
+    "from": [
+     110,
+     66
+    ],
+    "upto": [
+     139,
+     1000
+    ],
+    "title": "{#fg}Gargantua",
+    "style": "round",
+    "color": "dim"
+   },
+   {
+    "at": [
+     61,
+     43
+    ],
+    "from": [
+     110,
+     66
+    ],
+    "upto": [
+     139,
+     1000
+    ],
+    "color": "accent",
+    "text": [
+     "󰔟  Awake",
+     "󰽥  Moon",
+     "󰖙  Hour",
+     "󰇧  Earth"
+    ]
+   },
+   {
+    "at": [
+     71,
+     43
+    ],
+    "from": [
+     110,
+     66
+    ],
+    "upto": [
+     139,
+     1000
+    ],
+    "text": [
+     "{uptime.pretty}",
+     "{moon.lit} lit",
+     "{planet.hour}"
+    ]
+   },
+   {
+    "type": "image",
+    "at": [
+     71,
+     46
+    ],
+    "size": [
+     16,
+     1
+    ],
+    "from": [
+     110,
+     66
+    ],
+    "upto": [
+     139,
+     1000
+    ],
+    "shader": "readout.hlsl",
+    "fps": 8,
+    "params": {
+     "MODE": 1,
+     "TEXT": 1
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     61,
+     47
+    ],
+    "from": [
+     110,
+     66
+    ],
+    "upto": [
+     139,
+     1000
+    ],
+    "color": "dim",
+    "text": "An hour down here is seven years up there."
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     53,
+     23
+    ],
+    "from": [
+     110,
+     26
+    ],
+    "upto": [
+     139,
+     35
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     59,
+     2
+    ],
+    "size": [
+     40,
+     5
+    ],
+    "from": [
+     110,
+     26
+    ],
+    "upto": [
+     139,
+     35
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     59,
+     8
+    ],
+    "from": [
+     110,
+     26
+    ],
+    "upto": [
+     139,
+     35
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     59,
+     9
+    ],
+    "from": [
+     110,
+     26
+    ],
+    "upto": [
+     139,
+     35
+    ],
+    "color": "dim",
+    "text": "{title.user}{#accent}@{#dim}{title.host}  ·  {moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "info",
+    "at": [
+     59,
+     11
+    ],
+    "from": [
+     110,
+     26
+    ],
+    "upto": [
+     139,
+     35
+    ],
+    "modules": [
+     {
+      "type": "box",
+      "format": " Hardware "
+     },
+     {
+      "type": "host",
+      "key": "󰌢  PC",
+      "format": "{name}"
+     },
+     {
+      "type": "cpu",
+      "key": "{tree}󰻠 ",
+      "format": "{name}"
+     },
+     {
+      "type": "gpu",
+      "key": "{tree}󰍹 ",
+      "format": "{name}"
+     },
+     {
+      "type": "memory",
+      "key": "{tree}󰑭 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "disk",
+      "key": "{tree}󰋊 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "end"
+     }
+    ],
+    "style": {
+     "key_color": "accent",
+     "value_color": "fg",
+     "title_color": "fg",
+     "box_color": "dim",
+     "box_style": "round",
+     "box_sides": true,
+     "box_width": 50,
+     "title_align": "left",
+     "tree": "round",
+     "separator": "  "
+    }
+   },
+   {
+    "type": "box",
+    "at": [
+     59,
+     19
+    ],
+    "size": [
+     50,
+     7
+    ],
+    "from": [
+     110,
+     26
+    ],
+    "upto": [
+     139,
+     35
+    ],
+    "title": "{#fg}Gargantua",
+    "style": "round",
+    "color": "dim"
+   },
+   {
+    "at": [
+     61,
+     20
+    ],
+    "from": [
+     110,
+     26
+    ],
+    "upto": [
+     139,
+     35
+    ],
+    "color": "accent",
+    "text": [
+     "󰔟  Awake",
+     "󰽥  Moon",
+     "󰖙  Hour",
+     "󰇧  Earth"
+    ]
+   },
+   {
+    "at": [
+     71,
+     20
+    ],
+    "from": [
+     110,
+     26
+    ],
+    "upto": [
+     139,
+     35
+    ],
+    "text": [
+     "{uptime.pretty}",
+     "{moon.lit} lit",
+     "{planet.hour}"
+    ]
+   },
+   {
+    "type": "image",
+    "at": [
+     71,
+     23
+    ],
+    "size": [
+     16,
+     1
+    ],
+    "from": [
+     110,
+     26
+    ],
+    "upto": [
+     139,
+     35
+    ],
+    "shader": "readout.hlsl",
+    "fps": 8,
+    "params": {
+     "MODE": 1,
+     "TEXT": 1
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     61,
+     24
+    ],
+    "from": [
+     110,
+     26
+    ],
+    "upto": [
+     139,
+     35
+    ],
+    "color": "dim",
+    "text": "An hour down here is seven years up there."
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     83,
+     33
+    ],
+    "from": [
+     140,
+     36
+    ],
+    "upto": [
+     169,
+     43
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     89,
+     3
+    ],
+    "size": [
+     40,
+     5
+    ],
+    "from": [
+     140,
+     36
+    ],
+    "upto": [
+     169,
+     43
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     89,
+     9
+    ],
+    "from": [
+     140,
+     36
+    ],
+    "upto": [
+     169,
+     43
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     89,
+     10
+    ],
+    "from": [
+     140,
+     36
+    ],
+    "upto": [
+     169,
+     43
+    ],
+    "color": "dim",
+    "text": "{title.user}{#accent}@{#dim}{title.host}  ·  {moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "info",
+    "at": [
+     89,
+     12
+    ],
+    "from": [
+     140,
+     36
+    ],
+    "upto": [
+     169,
+     43
+    ],
+    "modules": [
+     {
+      "type": "box",
+      "format": " Hardware "
+     },
+     {
+      "type": "host",
+      "key": "󰌢  PC",
+      "format": "{name}"
+     },
+     {
+      "type": "cpu",
+      "key": "{tree}󰻠 ",
+      "format": "{name}"
+     },
+     {
+      "type": "gpu",
+      "key": "{tree}󰍹 ",
+      "format": "{name}"
+     },
+     {
+      "type": "memory",
+      "key": "{tree}󰑭 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "disk",
+      "key": "{tree}󰋊 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "end"
+     },
+     {
+      "type": "break"
+     },
+     {
+      "type": "box",
+      "format": " Software "
+     },
+     {
+      "type": "os",
+      "key": "  OS",
+      "format": "{name}"
+     },
+     {
+      "type": "kernel",
+      "key": "{tree}󰌽 ",
+      "format": "{version}"
+     },
+     {
+      "type": "packages",
+      "key": "{tree}󰏗 ",
+      "format": "{count} programs"
+     },
+     {
+      "type": "shell",
+      "key": "{tree}󰞷 ",
+      "format": "{name} {version}"
+     },
+     {
+      "type": "end"
+     }
+    ],
+    "style": {
+     "key_color": "accent",
+     "value_color": "fg",
+     "title_color": "fg",
+     "box_color": "dim",
+     "box_style": "round",
+     "box_sides": true,
+     "box_width": 50,
+     "title_align": "left",
+     "tree": "round",
+     "separator": "  "
+    }
+   },
+   {
+    "type": "box",
+    "at": [
+     89,
+     27
+    ],
+    "size": [
+     50,
+     7
+    ],
+    "from": [
+     140,
+     36
+    ],
+    "upto": [
+     169,
+     43
+    ],
+    "title": "{#fg}Gargantua",
+    "style": "round",
+    "color": "dim"
+   },
+   {
+    "at": [
+     91,
+     28
+    ],
+    "from": [
+     140,
+     36
+    ],
+    "upto": [
+     169,
+     43
+    ],
+    "color": "accent",
+    "text": [
+     "󰔟  Awake",
+     "󰽥  Moon",
+     "󰖙  Hour",
+     "󰇧  Earth"
+    ]
+   },
+   {
+    "at": [
+     101,
+     28
+    ],
+    "from": [
+     140,
+     36
+    ],
+    "upto": [
+     169,
+     43
+    ],
+    "text": [
+     "{uptime.pretty}",
+     "{moon.lit} lit",
+     "{planet.hour}"
+    ]
+   },
+   {
+    "type": "image",
+    "at": [
+     101,
+     31
+    ],
+    "size": [
+     16,
+     1
+    ],
+    "from": [
+     140,
+     36
+    ],
+    "upto": [
+     169,
+     43
+    ],
+    "shader": "readout.hlsl",
+    "fps": 8,
+    "params": {
+     "MODE": 1,
+     "TEXT": 1
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     91,
+     32
+    ],
+    "from": [
+     140,
+     36
+    ],
+    "upto": [
+     169,
+     43
+    ],
+    "color": "dim",
+    "text": "An hour down here is seven years up there."
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     83,
+     41
+    ],
+    "from": [
+     140,
+     44
+    ],
+    "upto": [
+     169,
+     53
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     89,
+     7
+    ],
+    "size": [
+     40,
+     5
+    ],
+    "from": [
+     140,
+     44
+    ],
+    "upto": [
+     169,
+     53
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     89,
+     13
+    ],
+    "from": [
+     140,
+     44
+    ],
+    "upto": [
+     169,
+     53
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     89,
+     14
+    ],
+    "from": [
+     140,
+     44
+    ],
+    "upto": [
+     169,
+     53
+    ],
+    "color": "dim",
+    "text": "{title.user}{#accent}@{#dim}{title.host}  ·  {moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "info",
+    "at": [
+     89,
+     16
+    ],
+    "from": [
+     140,
+     44
+    ],
+    "upto": [
+     169,
+     53
+    ],
+    "modules": [
+     {
+      "type": "box",
+      "format": " Hardware "
+     },
+     {
+      "type": "host",
+      "key": "󰌢  PC",
+      "format": "{name}"
+     },
+     {
+      "type": "cpu",
+      "key": "{tree}󰻠 ",
+      "format": "{name}"
+     },
+     {
+      "type": "gpu",
+      "key": "{tree}󰍹 ",
+      "format": "{name}"
+     },
+     {
+      "type": "memory",
+      "key": "{tree}󰑭 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "disk",
+      "key": "{tree}󰋊 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "end"
+     },
+     {
+      "type": "break"
+     },
+     {
+      "type": "box",
+      "format": " Software "
+     },
+     {
+      "type": "os",
+      "key": "  OS",
+      "format": "{name}"
+     },
+     {
+      "type": "kernel",
+      "key": "{tree}󰌽 ",
+      "format": "{version}"
+     },
+     {
+      "type": "packages",
+      "key": "{tree}󰏗 ",
+      "format": "{count} programs"
+     },
+     {
+      "type": "shell",
+      "key": "{tree}󰞷 ",
+      "format": "{name} {version}"
+     },
+     {
+      "type": "end"
+     }
+    ],
+    "style": {
+     "key_color": "accent",
+     "value_color": "fg",
+     "title_color": "fg",
+     "box_color": "dim",
+     "box_style": "round",
+     "box_sides": true,
+     "box_width": 50,
+     "title_align": "left",
+     "tree": "round",
+     "separator": "  "
+    }
+   },
+   {
+    "type": "box",
+    "at": [
+     89,
+     31
+    ],
+    "size": [
+     50,
+     7
+    ],
+    "from": [
+     140,
+     44
+    ],
+    "upto": [
+     169,
+     53
+    ],
+    "title": "{#fg}Gargantua",
+    "style": "round",
+    "color": "dim"
+   },
+   {
+    "at": [
+     91,
+     32
+    ],
+    "from": [
+     140,
+     44
+    ],
+    "upto": [
+     169,
+     53
+    ],
+    "color": "accent",
+    "text": [
+     "󰔟  Awake",
+     "󰽥  Moon",
+     "󰖙  Hour",
+     "󰇧  Earth"
+    ]
+   },
+   {
+    "at": [
+     101,
+     32
+    ],
+    "from": [
+     140,
+     44
+    ],
+    "upto": [
+     169,
+     53
+    ],
+    "text": [
+     "{uptime.pretty}",
+     "{moon.lit} lit",
+     "{planet.hour}"
+    ]
+   },
+   {
+    "type": "image",
+    "at": [
+     101,
+     35
+    ],
+    "size": [
+     16,
+     1
+    ],
+    "from": [
+     140,
+     44
+    ],
+    "upto": [
+     169,
+     53
+    ],
+    "shader": "readout.hlsl",
+    "fps": 8,
+    "params": {
+     "MODE": 1,
+     "TEXT": 1
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     91,
+     36
+    ],
+    "from": [
+     140,
+     44
+    ],
+    "upto": [
+     169,
+     53
+    ],
+    "color": "dim",
+    "text": "An hour down here is seven years up there."
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     83,
+     51
+    ],
+    "from": [
+     140,
+     54
+    ],
+    "upto": [
+     169,
+     65
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     89,
+     12
+    ],
+    "size": [
+     40,
+     5
+    ],
+    "from": [
+     140,
+     54
+    ],
+    "upto": [
+     169,
+     65
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     89,
+     18
+    ],
+    "from": [
+     140,
+     54
+    ],
+    "upto": [
+     169,
+     65
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     89,
+     19
+    ],
+    "from": [
+     140,
+     54
+    ],
+    "upto": [
+     169,
+     65
+    ],
+    "color": "dim",
+    "text": "{title.user}{#accent}@{#dim}{title.host}  ·  {moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "info",
+    "at": [
+     89,
+     21
+    ],
+    "from": [
+     140,
+     54
+    ],
+    "upto": [
+     169,
+     65
+    ],
+    "modules": [
+     {
+      "type": "box",
+      "format": " Hardware "
+     },
+     {
+      "type": "host",
+      "key": "󰌢  PC",
+      "format": "{name}"
+     },
+     {
+      "type": "cpu",
+      "key": "{tree}󰻠 ",
+      "format": "{name}"
+     },
+     {
+      "type": "gpu",
+      "key": "{tree}󰍹 ",
+      "format": "{name}"
+     },
+     {
+      "type": "memory",
+      "key": "{tree}󰑭 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "disk",
+      "key": "{tree}󰋊 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "end"
+     },
+     {
+      "type": "break"
+     },
+     {
+      "type": "box",
+      "format": " Software "
+     },
+     {
+      "type": "os",
+      "key": "  OS",
+      "format": "{name}"
+     },
+     {
+      "type": "kernel",
+      "key": "{tree}󰌽 ",
+      "format": "{version}"
+     },
+     {
+      "type": "packages",
+      "key": "{tree}󰏗 ",
+      "format": "{count} programs"
+     },
+     {
+      "type": "shell",
+      "key": "{tree}󰞷 ",
+      "format": "{name} {version}"
+     },
+     {
+      "type": "end"
+     }
+    ],
+    "style": {
+     "key_color": "accent",
+     "value_color": "fg",
+     "title_color": "fg",
+     "box_color": "dim",
+     "box_style": "round",
+     "box_sides": true,
+     "box_width": 50,
+     "title_align": "left",
+     "tree": "round",
+     "separator": "  "
+    }
+   },
+   {
+    "type": "box",
+    "at": [
+     89,
+     36
+    ],
+    "size": [
+     50,
+     7
+    ],
+    "from": [
+     140,
+     54
+    ],
+    "upto": [
+     169,
+     65
+    ],
+    "title": "{#fg}Gargantua",
+    "style": "round",
+    "color": "dim"
+   },
+   {
+    "at": [
+     91,
+     37
+    ],
+    "from": [
+     140,
+     54
+    ],
+    "upto": [
+     169,
+     65
+    ],
+    "color": "accent",
+    "text": [
+     "󰔟  Awake",
+     "󰽥  Moon",
+     "󰖙  Hour",
+     "󰇧  Earth"
+    ]
+   },
+   {
+    "at": [
+     101,
+     37
+    ],
+    "from": [
+     140,
+     54
+    ],
+    "upto": [
+     169,
+     65
+    ],
+    "text": [
+     "{uptime.pretty}",
+     "{moon.lit} lit",
+     "{planet.hour}"
+    ]
+   },
+   {
+    "type": "image",
+    "at": [
+     101,
+     40
+    ],
+    "size": [
+     16,
+     1
+    ],
+    "from": [
+     140,
+     54
+    ],
+    "upto": [
+     169,
+     65
+    ],
+    "shader": "readout.hlsl",
+    "fps": 8,
+    "params": {
+     "MODE": 1,
+     "TEXT": 1
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     91,
+     41
+    ],
+    "from": [
+     140,
+     54
+    ],
+    "upto": [
+     169,
+     65
+    ],
+    "color": "dim",
+    "text": "An hour down here is seven years up there."
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     83,
+     63
+    ],
+    "from": [
+     140,
+     66
+    ],
+    "upto": [
+     169,
+     1000
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     89,
+     18
+    ],
+    "size": [
+     40,
+     5
+    ],
+    "from": [
+     140,
+     66
+    ],
+    "upto": [
+     169,
+     1000
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     89,
+     24
+    ],
+    "from": [
+     140,
+     66
+    ],
+    "upto": [
+     169,
+     1000
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     89,
+     25
+    ],
+    "from": [
+     140,
+     66
+    ],
+    "upto": [
+     169,
+     1000
+    ],
+    "color": "dim",
+    "text": "{title.user}{#accent}@{#dim}{title.host}  ·  {moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "info",
+    "at": [
+     89,
+     27
+    ],
+    "from": [
+     140,
+     66
+    ],
+    "upto": [
+     169,
+     1000
+    ],
+    "modules": [
+     {
+      "type": "box",
+      "format": " Hardware "
+     },
+     {
+      "type": "host",
+      "key": "󰌢  PC",
+      "format": "{name}"
+     },
+     {
+      "type": "cpu",
+      "key": "{tree}󰻠 ",
+      "format": "{name}"
+     },
+     {
+      "type": "gpu",
+      "key": "{tree}󰍹 ",
+      "format": "{name}"
+     },
+     {
+      "type": "memory",
+      "key": "{tree}󰑭 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "disk",
+      "key": "{tree}󰋊 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "end"
+     },
+     {
+      "type": "break"
+     },
+     {
+      "type": "box",
+      "format": " Software "
+     },
+     {
+      "type": "os",
+      "key": "  OS",
+      "format": "{name}"
+     },
+     {
+      "type": "kernel",
+      "key": "{tree}󰌽 ",
+      "format": "{version}"
+     },
+     {
+      "type": "packages",
+      "key": "{tree}󰏗 ",
+      "format": "{count} programs"
+     },
+     {
+      "type": "shell",
+      "key": "{tree}󰞷 ",
+      "format": "{name} {version}"
+     },
+     {
+      "type": "end"
+     }
+    ],
+    "style": {
+     "key_color": "accent",
+     "value_color": "fg",
+     "title_color": "fg",
+     "box_color": "dim",
+     "box_style": "round",
+     "box_sides": true,
+     "box_width": 50,
+     "title_align": "left",
+     "tree": "round",
+     "separator": "  "
+    }
+   },
+   {
+    "type": "box",
+    "at": [
+     89,
+     42
+    ],
+    "size": [
+     50,
+     7
+    ],
+    "from": [
+     140,
+     66
+    ],
+    "upto": [
+     169,
+     1000
+    ],
+    "title": "{#fg}Gargantua",
+    "style": "round",
+    "color": "dim"
+   },
+   {
+    "at": [
+     91,
+     43
+    ],
+    "from": [
+     140,
+     66
+    ],
+    "upto": [
+     169,
+     1000
+    ],
+    "color": "accent",
+    "text": [
+     "󰔟  Awake",
+     "󰽥  Moon",
+     "󰖙  Hour",
+     "󰇧  Earth"
+    ]
+   },
+   {
+    "at": [
+     101,
+     43
+    ],
+    "from": [
+     140,
+     66
+    ],
+    "upto": [
+     169,
+     1000
+    ],
+    "text": [
+     "{uptime.pretty}",
+     "{moon.lit} lit",
+     "{planet.hour}"
+    ]
+   },
+   {
+    "type": "image",
+    "at": [
+     101,
+     46
+    ],
+    "size": [
+     16,
+     1
+    ],
+    "from": [
+     140,
+     66
+    ],
+    "upto": [
+     169,
+     1000
+    ],
+    "shader": "readout.hlsl",
+    "fps": 8,
+    "params": {
+     "MODE": 1,
+     "TEXT": 1
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     91,
+     47
+    ],
+    "from": [
+     140,
+     66
+    ],
+    "upto": [
+     169,
+     1000
+    ],
+    "color": "dim",
+    "text": "An hour down here is seven years up there."
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     83,
+     23
+    ],
+    "from": [
+     140,
+     26
+    ],
+    "upto": [
+     169,
+     35
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     89,
+     2
+    ],
+    "size": [
+     40,
+     5
+    ],
+    "from": [
+     140,
+     26
+    ],
+    "upto": [
+     169,
+     35
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     89,
+     8
+    ],
+    "from": [
+     140,
+     26
+    ],
+    "upto": [
+     169,
+     35
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     89,
+     9
+    ],
+    "from": [
+     140,
+     26
+    ],
+    "upto": [
+     169,
+     35
+    ],
+    "color": "dim",
+    "text": "{title.user}{#accent}@{#dim}{title.host}  ·  {moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "info",
+    "at": [
+     89,
+     11
+    ],
+    "from": [
+     140,
+     26
+    ],
+    "upto": [
+     169,
+     35
+    ],
+    "modules": [
+     {
+      "type": "box",
+      "format": " Hardware "
+     },
+     {
+      "type": "host",
+      "key": "󰌢  PC",
+      "format": "{name}"
+     },
+     {
+      "type": "cpu",
+      "key": "{tree}󰻠 ",
+      "format": "{name}"
+     },
+     {
+      "type": "gpu",
+      "key": "{tree}󰍹 ",
+      "format": "{name}"
+     },
+     {
+      "type": "memory",
+      "key": "{tree}󰑭 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "disk",
+      "key": "{tree}󰋊 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "end"
+     }
+    ],
+    "style": {
+     "key_color": "accent",
+     "value_color": "fg",
+     "title_color": "fg",
+     "box_color": "dim",
+     "box_style": "round",
+     "box_sides": true,
+     "box_width": 50,
+     "title_align": "left",
+     "tree": "round",
+     "separator": "  "
+    }
+   },
+   {
+    "type": "box",
+    "at": [
+     89,
+     19
+    ],
+    "size": [
+     50,
+     7
+    ],
+    "from": [
+     140,
+     26
+    ],
+    "upto": [
+     169,
+     35
+    ],
+    "title": "{#fg}Gargantua",
+    "style": "round",
+    "color": "dim"
+   },
+   {
+    "at": [
+     91,
+     20
+    ],
+    "from": [
+     140,
+     26
+    ],
+    "upto": [
+     169,
+     35
+    ],
+    "color": "accent",
+    "text": [
+     "󰔟  Awake",
+     "󰽥  Moon",
+     "󰖙  Hour",
+     "󰇧  Earth"
+    ]
+   },
+   {
+    "at": [
+     101,
+     20
+    ],
+    "from": [
+     140,
+     26
+    ],
+    "upto": [
+     169,
+     35
+    ],
+    "text": [
+     "{uptime.pretty}",
+     "{moon.lit} lit",
+     "{planet.hour}"
+    ]
+   },
+   {
+    "type": "image",
+    "at": [
+     101,
+     23
+    ],
+    "size": [
+     16,
+     1
+    ],
+    "from": [
+     140,
+     26
+    ],
+    "upto": [
+     169,
+     35
+    ],
+    "shader": "readout.hlsl",
+    "fps": 8,
+    "params": {
+     "MODE": 1,
+     "TEXT": 1
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     91,
+     24
+    ],
+    "from": [
+     140,
+     26
+    ],
+    "upto": [
+     169,
+     35
+    ],
+    "color": "dim",
+    "text": "An hour down here is seven years up there."
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     113,
+     33
+    ],
+    "from": [
+     170,
+     36
+    ],
+    "upto": [
+     199,
+     43
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     119,
+     3
+    ],
+    "size": [
+     40,
+     5
+    ],
+    "from": [
+     170,
+     36
+    ],
+    "upto": [
+     199,
+     43
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     119,
+     9
+    ],
+    "from": [
+     170,
+     36
+    ],
+    "upto": [
+     199,
+     43
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     119,
+     10
+    ],
+    "from": [
+     170,
+     36
+    ],
+    "upto": [
+     199,
+     43
+    ],
+    "color": "dim",
+    "text": "{title.user}{#accent}@{#dim}{title.host}  ·  {moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "info",
+    "at": [
+     119,
+     12
+    ],
+    "from": [
+     170,
+     36
+    ],
+    "upto": [
+     199,
+     43
+    ],
+    "modules": [
+     {
+      "type": "box",
+      "format": " Hardware "
+     },
+     {
+      "type": "host",
+      "key": "󰌢  PC",
+      "format": "{name}"
+     },
+     {
+      "type": "cpu",
+      "key": "{tree}󰻠 ",
+      "format": "{name}"
+     },
+     {
+      "type": "gpu",
+      "key": "{tree}󰍹 ",
+      "format": "{name}"
+     },
+     {
+      "type": "memory",
+      "key": "{tree}󰑭 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "disk",
+      "key": "{tree}󰋊 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "end"
+     },
+     {
+      "type": "break"
+     },
+     {
+      "type": "box",
+      "format": " Software "
+     },
+     {
+      "type": "os",
+      "key": "  OS",
+      "format": "{name}"
+     },
+     {
+      "type": "kernel",
+      "key": "{tree}󰌽 ",
+      "format": "{version}"
+     },
+     {
+      "type": "packages",
+      "key": "{tree}󰏗 ",
+      "format": "{count} programs"
+     },
+     {
+      "type": "shell",
+      "key": "{tree}󰞷 ",
+      "format": "{name} {version}"
+     },
+     {
+      "type": "end"
+     }
+    ],
+    "style": {
+     "key_color": "accent",
+     "value_color": "fg",
+     "title_color": "fg",
+     "box_color": "dim",
+     "box_style": "round",
+     "box_sides": true,
+     "box_width": 50,
+     "title_align": "left",
+     "tree": "round",
+     "separator": "  "
+    }
+   },
+   {
+    "type": "box",
+    "at": [
+     119,
+     27
+    ],
+    "size": [
+     50,
+     7
+    ],
+    "from": [
+     170,
+     36
+    ],
+    "upto": [
+     199,
+     43
+    ],
+    "title": "{#fg}Gargantua",
+    "style": "round",
+    "color": "dim"
+   },
+   {
+    "at": [
+     121,
+     28
+    ],
+    "from": [
+     170,
+     36
+    ],
+    "upto": [
+     199,
+     43
+    ],
+    "color": "accent",
+    "text": [
+     "󰔟  Awake",
+     "󰽥  Moon",
+     "󰖙  Hour",
+     "󰇧  Earth"
+    ]
+   },
+   {
+    "at": [
+     131,
+     28
+    ],
+    "from": [
+     170,
+     36
+    ],
+    "upto": [
+     199,
+     43
+    ],
+    "text": [
+     "{uptime.pretty}",
+     "{moon.lit} lit",
+     "{planet.hour}"
+    ]
+   },
+   {
+    "type": "image",
+    "at": [
+     131,
+     31
+    ],
+    "size": [
+     16,
+     1
+    ],
+    "from": [
+     170,
+     36
+    ],
+    "upto": [
+     199,
+     43
+    ],
+    "shader": "readout.hlsl",
+    "fps": 8,
+    "params": {
+     "MODE": 1,
+     "TEXT": 1
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     121,
+     32
+    ],
+    "from": [
+     170,
+     36
+    ],
+    "upto": [
+     199,
+     43
+    ],
+    "color": "dim",
+    "text": "An hour down here is seven years up there."
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     113,
+     41
+    ],
+    "from": [
+     170,
+     44
+    ],
+    "upto": [
+     199,
+     53
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     119,
+     7
+    ],
+    "size": [
+     40,
+     5
+    ],
+    "from": [
+     170,
+     44
+    ],
+    "upto": [
+     199,
+     53
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     119,
+     13
+    ],
+    "from": [
+     170,
+     44
+    ],
+    "upto": [
+     199,
+     53
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     119,
+     14
+    ],
+    "from": [
+     170,
+     44
+    ],
+    "upto": [
+     199,
+     53
+    ],
+    "color": "dim",
+    "text": "{title.user}{#accent}@{#dim}{title.host}  ·  {moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "info",
+    "at": [
+     119,
+     16
+    ],
+    "from": [
+     170,
+     44
+    ],
+    "upto": [
+     199,
+     53
+    ],
+    "modules": [
+     {
+      "type": "box",
+      "format": " Hardware "
+     },
+     {
+      "type": "host",
+      "key": "󰌢  PC",
+      "format": "{name}"
+     },
+     {
+      "type": "cpu",
+      "key": "{tree}󰻠 ",
+      "format": "{name}"
+     },
+     {
+      "type": "gpu",
+      "key": "{tree}󰍹 ",
+      "format": "{name}"
+     },
+     {
+      "type": "memory",
+      "key": "{tree}󰑭 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "disk",
+      "key": "{tree}󰋊 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "end"
+     },
+     {
+      "type": "break"
+     },
+     {
+      "type": "box",
+      "format": " Software "
+     },
+     {
+      "type": "os",
+      "key": "  OS",
+      "format": "{name}"
+     },
+     {
+      "type": "kernel",
+      "key": "{tree}󰌽 ",
+      "format": "{version}"
+     },
+     {
+      "type": "packages",
+      "key": "{tree}󰏗 ",
+      "format": "{count} programs"
+     },
+     {
+      "type": "shell",
+      "key": "{tree}󰞷 ",
+      "format": "{name} {version}"
+     },
+     {
+      "type": "end"
+     }
+    ],
+    "style": {
+     "key_color": "accent",
+     "value_color": "fg",
+     "title_color": "fg",
+     "box_color": "dim",
+     "box_style": "round",
+     "box_sides": true,
+     "box_width": 50,
+     "title_align": "left",
+     "tree": "round",
+     "separator": "  "
+    }
+   },
+   {
+    "type": "box",
+    "at": [
+     119,
+     31
+    ],
+    "size": [
+     50,
+     7
+    ],
+    "from": [
+     170,
+     44
+    ],
+    "upto": [
+     199,
+     53
+    ],
+    "title": "{#fg}Gargantua",
+    "style": "round",
+    "color": "dim"
+   },
+   {
+    "at": [
+     121,
+     32
+    ],
+    "from": [
+     170,
+     44
+    ],
+    "upto": [
+     199,
+     53
+    ],
+    "color": "accent",
+    "text": [
+     "󰔟  Awake",
+     "󰽥  Moon",
+     "󰖙  Hour",
+     "󰇧  Earth"
+    ]
+   },
+   {
+    "at": [
+     131,
+     32
+    ],
+    "from": [
+     170,
+     44
+    ],
+    "upto": [
+     199,
+     53
+    ],
+    "text": [
+     "{uptime.pretty}",
+     "{moon.lit} lit",
+     "{planet.hour}"
+    ]
+   },
+   {
+    "type": "image",
+    "at": [
+     131,
+     35
+    ],
+    "size": [
+     16,
+     1
+    ],
+    "from": [
+     170,
+     44
+    ],
+    "upto": [
+     199,
+     53
+    ],
+    "shader": "readout.hlsl",
+    "fps": 8,
+    "params": {
+     "MODE": 1,
+     "TEXT": 1
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     121,
+     36
+    ],
+    "from": [
+     170,
+     44
+    ],
+    "upto": [
+     199,
+     53
+    ],
+    "color": "dim",
+    "text": "An hour down here is seven years up there."
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     113,
+     51
+    ],
+    "from": [
+     170,
+     54
+    ],
+    "upto": [
+     199,
+     65
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     119,
+     12
+    ],
+    "size": [
+     40,
+     5
+    ],
+    "from": [
+     170,
+     54
+    ],
+    "upto": [
+     199,
+     65
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     119,
+     18
+    ],
+    "from": [
+     170,
+     54
+    ],
+    "upto": [
+     199,
+     65
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     119,
+     19
+    ],
+    "from": [
+     170,
+     54
+    ],
+    "upto": [
+     199,
+     65
+    ],
+    "color": "dim",
+    "text": "{title.user}{#accent}@{#dim}{title.host}  ·  {moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "info",
+    "at": [
+     119,
+     21
+    ],
+    "from": [
+     170,
+     54
+    ],
+    "upto": [
+     199,
+     65
+    ],
+    "modules": [
+     {
+      "type": "box",
+      "format": " Hardware "
+     },
+     {
+      "type": "host",
+      "key": "󰌢  PC",
+      "format": "{name}"
+     },
+     {
+      "type": "cpu",
+      "key": "{tree}󰻠 ",
+      "format": "{name}"
+     },
+     {
+      "type": "gpu",
+      "key": "{tree}󰍹 ",
+      "format": "{name}"
+     },
+     {
+      "type": "memory",
+      "key": "{tree}󰑭 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "disk",
+      "key": "{tree}󰋊 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "end"
+     },
+     {
+      "type": "break"
+     },
+     {
+      "type": "box",
+      "format": " Software "
+     },
+     {
+      "type": "os",
+      "key": "  OS",
+      "format": "{name}"
+     },
+     {
+      "type": "kernel",
+      "key": "{tree}󰌽 ",
+      "format": "{version}"
+     },
+     {
+      "type": "packages",
+      "key": "{tree}󰏗 ",
+      "format": "{count} programs"
+     },
+     {
+      "type": "shell",
+      "key": "{tree}󰞷 ",
+      "format": "{name} {version}"
+     },
+     {
+      "type": "end"
+     }
+    ],
+    "style": {
+     "key_color": "accent",
+     "value_color": "fg",
+     "title_color": "fg",
+     "box_color": "dim",
+     "box_style": "round",
+     "box_sides": true,
+     "box_width": 50,
+     "title_align": "left",
+     "tree": "round",
+     "separator": "  "
+    }
+   },
+   {
+    "type": "box",
+    "at": [
+     119,
+     36
+    ],
+    "size": [
+     50,
+     7
+    ],
+    "from": [
+     170,
+     54
+    ],
+    "upto": [
+     199,
+     65
+    ],
+    "title": "{#fg}Gargantua",
+    "style": "round",
+    "color": "dim"
+   },
+   {
+    "at": [
+     121,
+     37
+    ],
+    "from": [
+     170,
+     54
+    ],
+    "upto": [
+     199,
+     65
+    ],
+    "color": "accent",
+    "text": [
+     "󰔟  Awake",
+     "󰽥  Moon",
+     "󰖙  Hour",
+     "󰇧  Earth"
+    ]
+   },
+   {
+    "at": [
+     131,
+     37
+    ],
+    "from": [
+     170,
+     54
+    ],
+    "upto": [
+     199,
+     65
+    ],
+    "text": [
+     "{uptime.pretty}",
+     "{moon.lit} lit",
+     "{planet.hour}"
+    ]
+   },
+   {
+    "type": "image",
+    "at": [
+     131,
+     40
+    ],
+    "size": [
+     16,
+     1
+    ],
+    "from": [
+     170,
+     54
+    ],
+    "upto": [
+     199,
+     65
+    ],
+    "shader": "readout.hlsl",
+    "fps": 8,
+    "params": {
+     "MODE": 1,
+     "TEXT": 1
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     121,
+     41
+    ],
+    "from": [
+     170,
+     54
+    ],
+    "upto": [
+     199,
+     65
+    ],
+    "color": "dim",
+    "text": "An hour down here is seven years up there."
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     113,
+     63
+    ],
+    "from": [
+     170,
+     66
+    ],
+    "upto": [
+     199,
+     1000
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     119,
+     18
+    ],
+    "size": [
+     40,
+     5
+    ],
+    "from": [
+     170,
+     66
+    ],
+    "upto": [
+     199,
+     1000
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     119,
+     24
+    ],
+    "from": [
+     170,
+     66
+    ],
+    "upto": [
+     199,
+     1000
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     119,
+     25
+    ],
+    "from": [
+     170,
+     66
+    ],
+    "upto": [
+     199,
+     1000
+    ],
+    "color": "dim",
+    "text": "{title.user}{#accent}@{#dim}{title.host}  ·  {moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "info",
+    "at": [
+     119,
+     27
+    ],
+    "from": [
+     170,
+     66
+    ],
+    "upto": [
+     199,
+     1000
+    ],
+    "modules": [
+     {
+      "type": "box",
+      "format": " Hardware "
+     },
+     {
+      "type": "host",
+      "key": "󰌢  PC",
+      "format": "{name}"
+     },
+     {
+      "type": "cpu",
+      "key": "{tree}󰻠 ",
+      "format": "{name}"
+     },
+     {
+      "type": "gpu",
+      "key": "{tree}󰍹 ",
+      "format": "{name}"
+     },
+     {
+      "type": "memory",
+      "key": "{tree}󰑭 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "disk",
+      "key": "{tree}󰋊 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "end"
+     },
+     {
+      "type": "break"
+     },
+     {
+      "type": "box",
+      "format": " Software "
+     },
+     {
+      "type": "os",
+      "key": "  OS",
+      "format": "{name}"
+     },
+     {
+      "type": "kernel",
+      "key": "{tree}󰌽 ",
+      "format": "{version}"
+     },
+     {
+      "type": "packages",
+      "key": "{tree}󰏗 ",
+      "format": "{count} programs"
+     },
+     {
+      "type": "shell",
+      "key": "{tree}󰞷 ",
+      "format": "{name} {version}"
+     },
+     {
+      "type": "end"
+     }
+    ],
+    "style": {
+     "key_color": "accent",
+     "value_color": "fg",
+     "title_color": "fg",
+     "box_color": "dim",
+     "box_style": "round",
+     "box_sides": true,
+     "box_width": 50,
+     "title_align": "left",
+     "tree": "round",
+     "separator": "  "
+    }
+   },
+   {
+    "type": "box",
+    "at": [
+     119,
+     42
+    ],
+    "size": [
+     50,
+     7
+    ],
+    "from": [
+     170,
+     66
+    ],
+    "upto": [
+     199,
+     1000
+    ],
+    "title": "{#fg}Gargantua",
+    "style": "round",
+    "color": "dim"
+   },
+   {
+    "at": [
+     121,
+     43
+    ],
+    "from": [
+     170,
+     66
+    ],
+    "upto": [
+     199,
+     1000
+    ],
+    "color": "accent",
+    "text": [
+     "󰔟  Awake",
+     "󰽥  Moon",
+     "󰖙  Hour",
+     "󰇧  Earth"
+    ]
+   },
+   {
+    "at": [
+     131,
+     43
+    ],
+    "from": [
+     170,
+     66
+    ],
+    "upto": [
+     199,
+     1000
+    ],
+    "text": [
+     "{uptime.pretty}",
+     "{moon.lit} lit",
+     "{planet.hour}"
+    ]
+   },
+   {
+    "type": "image",
+    "at": [
+     131,
+     46
+    ],
+    "size": [
+     16,
+     1
+    ],
+    "from": [
+     170,
+     66
+    ],
+    "upto": [
+     199,
+     1000
+    ],
+    "shader": "readout.hlsl",
+    "fps": 8,
+    "params": {
+     "MODE": 1,
+     "TEXT": 1
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     121,
+     47
+    ],
+    "from": [
+     170,
+     66
+    ],
+    "upto": [
+     199,
+     1000
+    ],
+    "color": "dim",
+    "text": "An hour down here is seven years up there."
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     113,
+     23
+    ],
+    "from": [
+     170,
+     26
+    ],
+    "upto": [
+     199,
+     35
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     119,
+     2
+    ],
+    "size": [
+     40,
+     5
+    ],
+    "from": [
+     170,
+     26
+    ],
+    "upto": [
+     199,
+     35
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     119,
+     8
+    ],
+    "from": [
+     170,
+     26
+    ],
+    "upto": [
+     199,
+     35
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     119,
+     9
+    ],
+    "from": [
+     170,
+     26
+    ],
+    "upto": [
+     199,
+     35
+    ],
+    "color": "dim",
+    "text": "{title.user}{#accent}@{#dim}{title.host}  ·  {moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "info",
+    "at": [
+     119,
+     11
+    ],
+    "from": [
+     170,
+     26
+    ],
+    "upto": [
+     199,
+     35
+    ],
+    "modules": [
+     {
+      "type": "box",
+      "format": " Hardware "
+     },
+     {
+      "type": "host",
+      "key": "󰌢  PC",
+      "format": "{name}"
+     },
+     {
+      "type": "cpu",
+      "key": "{tree}󰻠 ",
+      "format": "{name}"
+     },
+     {
+      "type": "gpu",
+      "key": "{tree}󰍹 ",
+      "format": "{name}"
+     },
+     {
+      "type": "memory",
+      "key": "{tree}󰑭 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "disk",
+      "key": "{tree}󰋊 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "end"
+     }
+    ],
+    "style": {
+     "key_color": "accent",
+     "value_color": "fg",
+     "title_color": "fg",
+     "box_color": "dim",
+     "box_style": "round",
+     "box_sides": true,
+     "box_width": 50,
+     "title_align": "left",
+     "tree": "round",
+     "separator": "  "
+    }
+   },
+   {
+    "type": "box",
+    "at": [
+     119,
+     19
+    ],
+    "size": [
+     50,
+     7
+    ],
+    "from": [
+     170,
+     26
+    ],
+    "upto": [
+     199,
+     35
+    ],
+    "title": "{#fg}Gargantua",
+    "style": "round",
+    "color": "dim"
+   },
+   {
+    "at": [
+     121,
+     20
+    ],
+    "from": [
+     170,
+     26
+    ],
+    "upto": [
+     199,
+     35
+    ],
+    "color": "accent",
+    "text": [
+     "󰔟  Awake",
+     "󰽥  Moon",
+     "󰖙  Hour",
+     "󰇧  Earth"
+    ]
+   },
+   {
+    "at": [
+     131,
+     20
+    ],
+    "from": [
+     170,
+     26
+    ],
+    "upto": [
+     199,
+     35
+    ],
+    "text": [
+     "{uptime.pretty}",
+     "{moon.lit} lit",
+     "{planet.hour}"
+    ]
+   },
+   {
+    "type": "image",
+    "at": [
+     131,
+     23
+    ],
+    "size": [
+     16,
+     1
+    ],
+    "from": [
+     170,
+     26
+    ],
+    "upto": [
+     199,
+     35
+    ],
+    "shader": "readout.hlsl",
+    "fps": 8,
+    "params": {
+     "MODE": 1,
+     "TEXT": 1
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     121,
+     24
+    ],
+    "from": [
+     170,
+     26
+    ],
+    "upto": [
+     199,
+     35
+    ],
+    "color": "dim",
+    "text": "An hour down here is seven years up there."
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     143,
+     33
+    ],
+    "from": [
+     200,
+     36
+    ],
+    "upto": [
+     239,
+     43
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     149,
+     3
+    ],
+    "size": [
+     40,
+     5
+    ],
+    "from": [
+     200,
+     36
+    ],
+    "upto": [
+     239,
+     43
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     149,
+     9
+    ],
+    "from": [
+     200,
+     36
+    ],
+    "upto": [
+     239,
+     43
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     149,
+     10
+    ],
+    "from": [
+     200,
+     36
+    ],
+    "upto": [
+     239,
+     43
+    ],
+    "color": "dim",
+    "text": "{title.user}{#accent}@{#dim}{title.host}  ·  {moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "info",
+    "at": [
+     149,
+     12
+    ],
+    "from": [
+     200,
+     36
+    ],
+    "upto": [
+     239,
+     43
+    ],
+    "modules": [
+     {
+      "type": "box",
+      "format": " Hardware "
+     },
+     {
+      "type": "host",
+      "key": "󰌢  PC",
+      "format": "{name}"
+     },
+     {
+      "type": "cpu",
+      "key": "{tree}󰻠 ",
+      "format": "{name}"
+     },
+     {
+      "type": "gpu",
+      "key": "{tree}󰍹 ",
+      "format": "{name}"
+     },
+     {
+      "type": "memory",
+      "key": "{tree}󰑭 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "disk",
+      "key": "{tree}󰋊 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "end"
+     },
+     {
+      "type": "break"
+     },
+     {
+      "type": "box",
+      "format": " Software "
+     },
+     {
+      "type": "os",
+      "key": "  OS",
+      "format": "{name}"
+     },
+     {
+      "type": "kernel",
+      "key": "{tree}󰌽 ",
+      "format": "{version}"
+     },
+     {
+      "type": "packages",
+      "key": "{tree}󰏗 ",
+      "format": "{count} programs"
+     },
+     {
+      "type": "shell",
+      "key": "{tree}󰞷 ",
+      "format": "{name} {version}"
+     },
+     {
+      "type": "end"
+     }
+    ],
+    "style": {
+     "key_color": "accent",
+     "value_color": "fg",
+     "title_color": "fg",
+     "box_color": "dim",
+     "box_style": "round",
+     "box_sides": true,
+     "box_width": 50,
+     "title_align": "left",
+     "tree": "round",
+     "separator": "  "
+    }
+   },
+   {
+    "type": "box",
+    "at": [
+     149,
+     27
+    ],
+    "size": [
+     50,
+     7
+    ],
+    "from": [
+     200,
+     36
+    ],
+    "upto": [
+     239,
+     43
+    ],
+    "title": "{#fg}Gargantua",
+    "style": "round",
+    "color": "dim"
+   },
+   {
+    "at": [
+     151,
+     28
+    ],
+    "from": [
+     200,
+     36
+    ],
+    "upto": [
+     239,
+     43
+    ],
+    "color": "accent",
+    "text": [
+     "󰔟  Awake",
+     "󰽥  Moon",
+     "󰖙  Hour",
+     "󰇧  Earth"
+    ]
+   },
+   {
+    "at": [
+     161,
+     28
+    ],
+    "from": [
+     200,
+     36
+    ],
+    "upto": [
+     239,
+     43
+    ],
+    "text": [
+     "{uptime.pretty}",
+     "{moon.lit} lit",
+     "{planet.hour}"
+    ]
+   },
+   {
+    "type": "image",
+    "at": [
+     161,
+     31
+    ],
+    "size": [
+     16,
+     1
+    ],
+    "from": [
+     200,
+     36
+    ],
+    "upto": [
+     239,
+     43
+    ],
+    "shader": "readout.hlsl",
+    "fps": 8,
+    "params": {
+     "MODE": 1,
+     "TEXT": 1
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     151,
+     32
+    ],
+    "from": [
+     200,
+     36
+    ],
+    "upto": [
+     239,
+     43
+    ],
+    "color": "dim",
+    "text": "An hour down here is seven years up there."
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     143,
+     41
+    ],
+    "from": [
+     200,
+     44
+    ],
+    "upto": [
+     239,
+     53
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     149,
+     7
+    ],
+    "size": [
+     40,
+     5
+    ],
+    "from": [
+     200,
+     44
+    ],
+    "upto": [
+     239,
+     53
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     149,
+     13
+    ],
+    "from": [
+     200,
+     44
+    ],
+    "upto": [
+     239,
+     53
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     149,
+     14
+    ],
+    "from": [
+     200,
+     44
+    ],
+    "upto": [
+     239,
+     53
+    ],
+    "color": "dim",
+    "text": "{title.user}{#accent}@{#dim}{title.host}  ·  {moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "info",
+    "at": [
+     149,
+     16
+    ],
+    "from": [
+     200,
+     44
+    ],
+    "upto": [
+     239,
+     53
+    ],
+    "modules": [
+     {
+      "type": "box",
+      "format": " Hardware "
+     },
+     {
+      "type": "host",
+      "key": "󰌢  PC",
+      "format": "{name}"
+     },
+     {
+      "type": "cpu",
+      "key": "{tree}󰻠 ",
+      "format": "{name}"
+     },
+     {
+      "type": "gpu",
+      "key": "{tree}󰍹 ",
+      "format": "{name}"
+     },
+     {
+      "type": "memory",
+      "key": "{tree}󰑭 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "disk",
+      "key": "{tree}󰋊 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "end"
+     },
+     {
+      "type": "break"
+     },
+     {
+      "type": "box",
+      "format": " Software "
+     },
+     {
+      "type": "os",
+      "key": "  OS",
+      "format": "{name}"
+     },
+     {
+      "type": "kernel",
+      "key": "{tree}󰌽 ",
+      "format": "{version}"
+     },
+     {
+      "type": "packages",
+      "key": "{tree}󰏗 ",
+      "format": "{count} programs"
+     },
+     {
+      "type": "shell",
+      "key": "{tree}󰞷 ",
+      "format": "{name} {version}"
+     },
+     {
+      "type": "end"
+     }
+    ],
+    "style": {
+     "key_color": "accent",
+     "value_color": "fg",
+     "title_color": "fg",
+     "box_color": "dim",
+     "box_style": "round",
+     "box_sides": true,
+     "box_width": 50,
+     "title_align": "left",
+     "tree": "round",
+     "separator": "  "
+    }
+   },
+   {
+    "type": "box",
+    "at": [
+     149,
+     31
+    ],
+    "size": [
+     50,
+     7
+    ],
+    "from": [
+     200,
+     44
+    ],
+    "upto": [
+     239,
+     53
+    ],
+    "title": "{#fg}Gargantua",
+    "style": "round",
+    "color": "dim"
+   },
+   {
+    "at": [
+     151,
+     32
+    ],
+    "from": [
+     200,
+     44
+    ],
+    "upto": [
+     239,
+     53
+    ],
+    "color": "accent",
+    "text": [
+     "󰔟  Awake",
+     "󰽥  Moon",
+     "󰖙  Hour",
+     "󰇧  Earth"
+    ]
+   },
+   {
+    "at": [
+     161,
+     32
+    ],
+    "from": [
+     200,
+     44
+    ],
+    "upto": [
+     239,
+     53
+    ],
+    "text": [
+     "{uptime.pretty}",
+     "{moon.lit} lit",
+     "{planet.hour}"
+    ]
+   },
+   {
+    "type": "image",
+    "at": [
+     161,
+     35
+    ],
+    "size": [
+     16,
+     1
+    ],
+    "from": [
+     200,
+     44
+    ],
+    "upto": [
+     239,
+     53
+    ],
+    "shader": "readout.hlsl",
+    "fps": 8,
+    "params": {
+     "MODE": 1,
+     "TEXT": 1
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     151,
+     36
+    ],
+    "from": [
+     200,
+     44
+    ],
+    "upto": [
+     239,
+     53
+    ],
+    "color": "dim",
+    "text": "An hour down here is seven years up there."
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     143,
+     51
+    ],
+    "from": [
+     200,
+     54
+    ],
+    "upto": [
+     239,
+     65
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     149,
+     12
+    ],
+    "size": [
+     40,
+     5
+    ],
+    "from": [
+     200,
+     54
+    ],
+    "upto": [
+     239,
+     65
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     149,
+     18
+    ],
+    "from": [
+     200,
+     54
+    ],
+    "upto": [
+     239,
+     65
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     149,
+     19
+    ],
+    "from": [
+     200,
+     54
+    ],
+    "upto": [
+     239,
+     65
+    ],
+    "color": "dim",
+    "text": "{title.user}{#accent}@{#dim}{title.host}  ·  {moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "info",
+    "at": [
+     149,
+     21
+    ],
+    "from": [
+     200,
+     54
+    ],
+    "upto": [
+     239,
+     65
+    ],
+    "modules": [
+     {
+      "type": "box",
+      "format": " Hardware "
+     },
+     {
+      "type": "host",
+      "key": "󰌢  PC",
+      "format": "{name}"
+     },
+     {
+      "type": "cpu",
+      "key": "{tree}󰻠 ",
+      "format": "{name}"
+     },
+     {
+      "type": "gpu",
+      "key": "{tree}󰍹 ",
+      "format": "{name}"
+     },
+     {
+      "type": "memory",
+      "key": "{tree}󰑭 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "disk",
+      "key": "{tree}󰋊 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "end"
+     },
+     {
+      "type": "break"
+     },
+     {
+      "type": "box",
+      "format": " Software "
+     },
+     {
+      "type": "os",
+      "key": "  OS",
+      "format": "{name}"
+     },
+     {
+      "type": "kernel",
+      "key": "{tree}󰌽 ",
+      "format": "{version}"
+     },
+     {
+      "type": "packages",
+      "key": "{tree}󰏗 ",
+      "format": "{count} programs"
+     },
+     {
+      "type": "shell",
+      "key": "{tree}󰞷 ",
+      "format": "{name} {version}"
+     },
+     {
+      "type": "end"
+     }
+    ],
+    "style": {
+     "key_color": "accent",
+     "value_color": "fg",
+     "title_color": "fg",
+     "box_color": "dim",
+     "box_style": "round",
+     "box_sides": true,
+     "box_width": 50,
+     "title_align": "left",
+     "tree": "round",
+     "separator": "  "
+    }
+   },
+   {
+    "type": "box",
+    "at": [
+     149,
+     36
+    ],
+    "size": [
+     50,
+     7
+    ],
+    "from": [
+     200,
+     54
+    ],
+    "upto": [
+     239,
+     65
+    ],
+    "title": "{#fg}Gargantua",
+    "style": "round",
+    "color": "dim"
+   },
+   {
+    "at": [
+     151,
+     37
+    ],
+    "from": [
+     200,
+     54
+    ],
+    "upto": [
+     239,
+     65
+    ],
+    "color": "accent",
+    "text": [
+     "󰔟  Awake",
+     "󰽥  Moon",
+     "󰖙  Hour",
+     "󰇧  Earth"
+    ]
+   },
+   {
+    "at": [
+     161,
+     37
+    ],
+    "from": [
+     200,
+     54
+    ],
+    "upto": [
+     239,
+     65
+    ],
+    "text": [
+     "{uptime.pretty}",
+     "{moon.lit} lit",
+     "{planet.hour}"
+    ]
+   },
+   {
+    "type": "image",
+    "at": [
+     161,
+     40
+    ],
+    "size": [
+     16,
+     1
+    ],
+    "from": [
+     200,
+     54
+    ],
+    "upto": [
+     239,
+     65
+    ],
+    "shader": "readout.hlsl",
+    "fps": 8,
+    "params": {
+     "MODE": 1,
+     "TEXT": 1
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     151,
+     41
+    ],
+    "from": [
+     200,
+     54
+    ],
+    "upto": [
+     239,
+     65
+    ],
+    "color": "dim",
+    "text": "An hour down here is seven years up there."
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     143,
+     63
+    ],
+    "from": [
+     200,
+     66
+    ],
+    "upto": [
+     239,
+     1000
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     149,
+     18
+    ],
+    "size": [
+     40,
+     5
+    ],
+    "from": [
+     200,
+     66
+    ],
+    "upto": [
+     239,
+     1000
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     149,
+     24
+    ],
+    "from": [
+     200,
+     66
+    ],
+    "upto": [
+     239,
+     1000
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     149,
+     25
+    ],
+    "from": [
+     200,
+     66
+    ],
+    "upto": [
+     239,
+     1000
+    ],
+    "color": "dim",
+    "text": "{title.user}{#accent}@{#dim}{title.host}  ·  {moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "info",
+    "at": [
+     149,
+     27
+    ],
+    "from": [
+     200,
+     66
+    ],
+    "upto": [
+     239,
+     1000
+    ],
+    "modules": [
+     {
+      "type": "box",
+      "format": " Hardware "
+     },
+     {
+      "type": "host",
+      "key": "󰌢  PC",
+      "format": "{name}"
+     },
+     {
+      "type": "cpu",
+      "key": "{tree}󰻠 ",
+      "format": "{name}"
+     },
+     {
+      "type": "gpu",
+      "key": "{tree}󰍹 ",
+      "format": "{name}"
+     },
+     {
+      "type": "memory",
+      "key": "{tree}󰑭 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "disk",
+      "key": "{tree}󰋊 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "end"
+     },
+     {
+      "type": "break"
+     },
+     {
+      "type": "box",
+      "format": " Software "
+     },
+     {
+      "type": "os",
+      "key": "  OS",
+      "format": "{name}"
+     },
+     {
+      "type": "kernel",
+      "key": "{tree}󰌽 ",
+      "format": "{version}"
+     },
+     {
+      "type": "packages",
+      "key": "{tree}󰏗 ",
+      "format": "{count} programs"
+     },
+     {
+      "type": "shell",
+      "key": "{tree}󰞷 ",
+      "format": "{name} {version}"
+     },
+     {
+      "type": "end"
+     }
+    ],
+    "style": {
+     "key_color": "accent",
+     "value_color": "fg",
+     "title_color": "fg",
+     "box_color": "dim",
+     "box_style": "round",
+     "box_sides": true,
+     "box_width": 50,
+     "title_align": "left",
+     "tree": "round",
+     "separator": "  "
+    }
+   },
+   {
+    "type": "box",
+    "at": [
+     149,
+     42
+    ],
+    "size": [
+     50,
+     7
+    ],
+    "from": [
+     200,
+     66
+    ],
+    "upto": [
+     239,
+     1000
+    ],
+    "title": "{#fg}Gargantua",
+    "style": "round",
+    "color": "dim"
+   },
+   {
+    "at": [
+     151,
+     43
+    ],
+    "from": [
+     200,
+     66
+    ],
+    "upto": [
+     239,
+     1000
+    ],
+    "color": "accent",
+    "text": [
+     "󰔟  Awake",
+     "󰽥  Moon",
+     "󰖙  Hour",
+     "󰇧  Earth"
+    ]
+   },
+   {
+    "at": [
+     161,
+     43
+    ],
+    "from": [
+     200,
+     66
+    ],
+    "upto": [
+     239,
+     1000
+    ],
+    "text": [
+     "{uptime.pretty}",
+     "{moon.lit} lit",
+     "{planet.hour}"
+    ]
+   },
+   {
+    "type": "image",
+    "at": [
+     161,
+     46
+    ],
+    "size": [
+     16,
+     1
+    ],
+    "from": [
+     200,
+     66
+    ],
+    "upto": [
+     239,
+     1000
+    ],
+    "shader": "readout.hlsl",
+    "fps": 8,
+    "params": {
+     "MODE": 1,
+     "TEXT": 1
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     151,
+     47
+    ],
+    "from": [
+     200,
+     66
+    ],
+    "upto": [
+     239,
+     1000
+    ],
+    "color": "dim",
+    "text": "An hour down here is seven years up there."
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     143,
+     23
+    ],
+    "from": [
+     200,
+     26
+    ],
+    "upto": [
+     239,
+     35
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     149,
+     2
+    ],
+    "size": [
+     40,
+     5
+    ],
+    "from": [
+     200,
+     26
+    ],
+    "upto": [
+     239,
+     35
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     149,
+     8
+    ],
+    "from": [
+     200,
+     26
+    ],
+    "upto": [
+     239,
+     35
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     149,
+     9
+    ],
+    "from": [
+     200,
+     26
+    ],
+    "upto": [
+     239,
+     35
+    ],
+    "color": "dim",
+    "text": "{title.user}{#accent}@{#dim}{title.host}  ·  {moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "info",
+    "at": [
+     149,
+     11
+    ],
+    "from": [
+     200,
+     26
+    ],
+    "upto": [
+     239,
+     35
+    ],
+    "modules": [
+     {
+      "type": "box",
+      "format": " Hardware "
+     },
+     {
+      "type": "host",
+      "key": "󰌢  PC",
+      "format": "{name}"
+     },
+     {
+      "type": "cpu",
+      "key": "{tree}󰻠 ",
+      "format": "{name}"
+     },
+     {
+      "type": "gpu",
+      "key": "{tree}󰍹 ",
+      "format": "{name}"
+     },
+     {
+      "type": "memory",
+      "key": "{tree}󰑭 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "disk",
+      "key": "{tree}󰋊 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "end"
+     }
+    ],
+    "style": {
+     "key_color": "accent",
+     "value_color": "fg",
+     "title_color": "fg",
+     "box_color": "dim",
+     "box_style": "round",
+     "box_sides": true,
+     "box_width": 50,
+     "title_align": "left",
+     "tree": "round",
+     "separator": "  "
+    }
+   },
+   {
+    "type": "box",
+    "at": [
+     149,
+     19
+    ],
+    "size": [
+     50,
+     7
+    ],
+    "from": [
+     200,
+     26
+    ],
+    "upto": [
+     239,
+     35
+    ],
+    "title": "{#fg}Gargantua",
+    "style": "round",
+    "color": "dim"
+   },
+   {
+    "at": [
+     151,
+     20
+    ],
+    "from": [
+     200,
+     26
+    ],
+    "upto": [
+     239,
+     35
+    ],
+    "color": "accent",
+    "text": [
+     "󰔟  Awake",
+     "󰽥  Moon",
+     "󰖙  Hour",
+     "󰇧  Earth"
+    ]
+   },
+   {
+    "at": [
+     161,
+     20
+    ],
+    "from": [
+     200,
+     26
+    ],
+    "upto": [
+     239,
+     35
+    ],
+    "text": [
+     "{uptime.pretty}",
+     "{moon.lit} lit",
+     "{planet.hour}"
+    ]
+   },
+   {
+    "type": "image",
+    "at": [
+     161,
+     23
+    ],
+    "size": [
+     16,
+     1
+    ],
+    "from": [
+     200,
+     26
+    ],
+    "upto": [
+     239,
+     35
+    ],
+    "shader": "readout.hlsl",
+    "fps": 8,
+    "params": {
+     "MODE": 1,
+     "TEXT": 1
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     151,
+     24
+    ],
+    "from": [
+     200,
+     26
+    ],
+    "upto": [
+     239,
+     35
+    ],
+    "color": "dim",
+    "text": "An hour down here is seven years up there."
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     183,
+     33
+    ],
+    "from": [
+     240,
+     36
+    ],
+    "upto": [
+     299,
+     43
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     189,
+     3
+    ],
+    "size": [
+     40,
+     5
+    ],
+    "from": [
+     240,
+     36
+    ],
+    "upto": [
+     299,
+     43
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     189,
+     9
+    ],
+    "from": [
+     240,
+     36
+    ],
+    "upto": [
+     299,
+     43
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     189,
+     10
+    ],
+    "from": [
+     240,
+     36
+    ],
+    "upto": [
+     299,
+     43
+    ],
+    "color": "dim",
+    "text": "{title.user}{#accent}@{#dim}{title.host}  ·  {moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "info",
+    "at": [
+     189,
+     12
+    ],
+    "from": [
+     240,
+     36
+    ],
+    "upto": [
+     299,
+     43
+    ],
+    "modules": [
+     {
+      "type": "box",
+      "format": " Hardware "
+     },
+     {
+      "type": "host",
+      "key": "󰌢  PC",
+      "format": "{name}"
+     },
+     {
+      "type": "cpu",
+      "key": "{tree}󰻠 ",
+      "format": "{name}"
+     },
+     {
+      "type": "gpu",
+      "key": "{tree}󰍹 ",
+      "format": "{name}"
+     },
+     {
+      "type": "memory",
+      "key": "{tree}󰑭 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "disk",
+      "key": "{tree}󰋊 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "end"
+     },
+     {
+      "type": "break"
+     },
+     {
+      "type": "box",
+      "format": " Software "
+     },
+     {
+      "type": "os",
+      "key": "  OS",
+      "format": "{name}"
+     },
+     {
+      "type": "kernel",
+      "key": "{tree}󰌽 ",
+      "format": "{version}"
+     },
+     {
+      "type": "packages",
+      "key": "{tree}󰏗 ",
+      "format": "{count} programs"
+     },
+     {
+      "type": "shell",
+      "key": "{tree}󰞷 ",
+      "format": "{name} {version}"
+     },
+     {
+      "type": "end"
+     }
+    ],
+    "style": {
+     "key_color": "accent",
+     "value_color": "fg",
+     "title_color": "fg",
+     "box_color": "dim",
+     "box_style": "round",
+     "box_sides": true,
+     "box_width": 50,
+     "title_align": "left",
+     "tree": "round",
+     "separator": "  "
+    }
+   },
+   {
+    "type": "box",
+    "at": [
+     189,
+     27
+    ],
+    "size": [
+     50,
+     7
+    ],
+    "from": [
+     240,
+     36
+    ],
+    "upto": [
+     299,
+     43
+    ],
+    "title": "{#fg}Gargantua",
+    "style": "round",
+    "color": "dim"
+   },
+   {
+    "at": [
+     191,
+     28
+    ],
+    "from": [
+     240,
+     36
+    ],
+    "upto": [
+     299,
+     43
+    ],
+    "color": "accent",
+    "text": [
+     "󰔟  Awake",
+     "󰽥  Moon",
+     "󰖙  Hour",
+     "󰇧  Earth"
+    ]
+   },
+   {
+    "at": [
+     201,
+     28
+    ],
+    "from": [
+     240,
+     36
+    ],
+    "upto": [
+     299,
+     43
+    ],
+    "text": [
+     "{uptime.pretty}",
+     "{moon.lit} lit",
+     "{planet.hour}"
+    ]
+   },
+   {
+    "type": "image",
+    "at": [
+     201,
+     31
+    ],
+    "size": [
+     16,
+     1
+    ],
+    "from": [
+     240,
+     36
+    ],
+    "upto": [
+     299,
+     43
+    ],
+    "shader": "readout.hlsl",
+    "fps": 8,
+    "params": {
+     "MODE": 1,
+     "TEXT": 1
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     191,
+     32
+    ],
+    "from": [
+     240,
+     36
+    ],
+    "upto": [
+     299,
+     43
+    ],
+    "color": "dim",
+    "text": "An hour down here is seven years up there."
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     183,
+     41
+    ],
+    "from": [
+     240,
+     44
+    ],
+    "upto": [
+     299,
+     53
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     189,
+     7
+    ],
+    "size": [
+     40,
+     5
+    ],
+    "from": [
+     240,
+     44
+    ],
+    "upto": [
+     299,
+     53
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     189,
+     13
+    ],
+    "from": [
+     240,
+     44
+    ],
+    "upto": [
+     299,
+     53
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     189,
+     14
+    ],
+    "from": [
+     240,
+     44
+    ],
+    "upto": [
+     299,
+     53
+    ],
+    "color": "dim",
+    "text": "{title.user}{#accent}@{#dim}{title.host}  ·  {moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "info",
+    "at": [
+     189,
+     16
+    ],
+    "from": [
+     240,
+     44
+    ],
+    "upto": [
+     299,
+     53
+    ],
+    "modules": [
+     {
+      "type": "box",
+      "format": " Hardware "
+     },
+     {
+      "type": "host",
+      "key": "󰌢  PC",
+      "format": "{name}"
+     },
+     {
+      "type": "cpu",
+      "key": "{tree}󰻠 ",
+      "format": "{name}"
+     },
+     {
+      "type": "gpu",
+      "key": "{tree}󰍹 ",
+      "format": "{name}"
+     },
+     {
+      "type": "memory",
+      "key": "{tree}󰑭 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "disk",
+      "key": "{tree}󰋊 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "end"
+     },
+     {
+      "type": "break"
+     },
+     {
+      "type": "box",
+      "format": " Software "
+     },
+     {
+      "type": "os",
+      "key": "  OS",
+      "format": "{name}"
+     },
+     {
+      "type": "kernel",
+      "key": "{tree}󰌽 ",
+      "format": "{version}"
+     },
+     {
+      "type": "packages",
+      "key": "{tree}󰏗 ",
+      "format": "{count} programs"
+     },
+     {
+      "type": "shell",
+      "key": "{tree}󰞷 ",
+      "format": "{name} {version}"
+     },
+     {
+      "type": "end"
+     }
+    ],
+    "style": {
+     "key_color": "accent",
+     "value_color": "fg",
+     "title_color": "fg",
+     "box_color": "dim",
+     "box_style": "round",
+     "box_sides": true,
+     "box_width": 50,
+     "title_align": "left",
+     "tree": "round",
+     "separator": "  "
+    }
+   },
+   {
+    "type": "box",
+    "at": [
+     189,
+     31
+    ],
+    "size": [
+     50,
+     7
+    ],
+    "from": [
+     240,
+     44
+    ],
+    "upto": [
+     299,
+     53
+    ],
+    "title": "{#fg}Gargantua",
+    "style": "round",
+    "color": "dim"
+   },
+   {
+    "at": [
+     191,
+     32
+    ],
+    "from": [
+     240,
+     44
+    ],
+    "upto": [
+     299,
+     53
+    ],
+    "color": "accent",
+    "text": [
+     "󰔟  Awake",
+     "󰽥  Moon",
+     "󰖙  Hour",
+     "󰇧  Earth"
+    ]
+   },
+   {
+    "at": [
+     201,
+     32
+    ],
+    "from": [
+     240,
+     44
+    ],
+    "upto": [
+     299,
+     53
+    ],
+    "text": [
+     "{uptime.pretty}",
+     "{moon.lit} lit",
+     "{planet.hour}"
+    ]
+   },
+   {
+    "type": "image",
+    "at": [
+     201,
+     35
+    ],
+    "size": [
+     16,
+     1
+    ],
+    "from": [
+     240,
+     44
+    ],
+    "upto": [
+     299,
+     53
+    ],
+    "shader": "readout.hlsl",
+    "fps": 8,
+    "params": {
+     "MODE": 1,
+     "TEXT": 1
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     191,
+     36
+    ],
+    "from": [
+     240,
+     44
+    ],
+    "upto": [
+     299,
+     53
+    ],
+    "color": "dim",
+    "text": "An hour down here is seven years up there."
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     183,
+     51
+    ],
+    "from": [
+     240,
+     54
+    ],
+    "upto": [
+     299,
+     65
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     189,
+     12
+    ],
+    "size": [
+     40,
+     5
+    ],
+    "from": [
+     240,
+     54
+    ],
+    "upto": [
+     299,
+     65
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     189,
+     18
+    ],
+    "from": [
+     240,
+     54
+    ],
+    "upto": [
+     299,
+     65
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     189,
+     19
+    ],
+    "from": [
+     240,
+     54
+    ],
+    "upto": [
+     299,
+     65
+    ],
+    "color": "dim",
+    "text": "{title.user}{#accent}@{#dim}{title.host}  ·  {moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "info",
+    "at": [
+     189,
+     21
+    ],
+    "from": [
+     240,
+     54
+    ],
+    "upto": [
+     299,
+     65
+    ],
+    "modules": [
+     {
+      "type": "box",
+      "format": " Hardware "
+     },
+     {
+      "type": "host",
+      "key": "󰌢  PC",
+      "format": "{name}"
+     },
+     {
+      "type": "cpu",
+      "key": "{tree}󰻠 ",
+      "format": "{name}"
+     },
+     {
+      "type": "gpu",
+      "key": "{tree}󰍹 ",
+      "format": "{name}"
+     },
+     {
+      "type": "memory",
+      "key": "{tree}󰑭 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "disk",
+      "key": "{tree}󰋊 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "end"
+     },
+     {
+      "type": "break"
+     },
+     {
+      "type": "box",
+      "format": " Software "
+     },
+     {
+      "type": "os",
+      "key": "  OS",
+      "format": "{name}"
+     },
+     {
+      "type": "kernel",
+      "key": "{tree}󰌽 ",
+      "format": "{version}"
+     },
+     {
+      "type": "packages",
+      "key": "{tree}󰏗 ",
+      "format": "{count} programs"
+     },
+     {
+      "type": "shell",
+      "key": "{tree}󰞷 ",
+      "format": "{name} {version}"
+     },
+     {
+      "type": "end"
+     }
+    ],
+    "style": {
+     "key_color": "accent",
+     "value_color": "fg",
+     "title_color": "fg",
+     "box_color": "dim",
+     "box_style": "round",
+     "box_sides": true,
+     "box_width": 50,
+     "title_align": "left",
+     "tree": "round",
+     "separator": "  "
+    }
+   },
+   {
+    "type": "box",
+    "at": [
+     189,
+     36
+    ],
+    "size": [
+     50,
+     7
+    ],
+    "from": [
+     240,
+     54
+    ],
+    "upto": [
+     299,
+     65
+    ],
+    "title": "{#fg}Gargantua",
+    "style": "round",
+    "color": "dim"
+   },
+   {
+    "at": [
+     191,
+     37
+    ],
+    "from": [
+     240,
+     54
+    ],
+    "upto": [
+     299,
+     65
+    ],
+    "color": "accent",
+    "text": [
+     "󰔟  Awake",
+     "󰽥  Moon",
+     "󰖙  Hour",
+     "󰇧  Earth"
+    ]
+   },
+   {
+    "at": [
+     201,
+     37
+    ],
+    "from": [
+     240,
+     54
+    ],
+    "upto": [
+     299,
+     65
+    ],
+    "text": [
+     "{uptime.pretty}",
+     "{moon.lit} lit",
+     "{planet.hour}"
+    ]
+   },
+   {
+    "type": "image",
+    "at": [
+     201,
+     40
+    ],
+    "size": [
+     16,
+     1
+    ],
+    "from": [
+     240,
+     54
+    ],
+    "upto": [
+     299,
+     65
+    ],
+    "shader": "readout.hlsl",
+    "fps": 8,
+    "params": {
+     "MODE": 1,
+     "TEXT": 1
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     191,
+     41
+    ],
+    "from": [
+     240,
+     54
+    ],
+    "upto": [
+     299,
+     65
+    ],
+    "color": "dim",
+    "text": "An hour down here is seven years up there."
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     183,
+     63
+    ],
+    "from": [
+     240,
+     66
+    ],
+    "upto": [
+     299,
+     1000
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     189,
+     18
+    ],
+    "size": [
+     40,
+     5
+    ],
+    "from": [
+     240,
+     66
+    ],
+    "upto": [
+     299,
+     1000
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     189,
+     24
+    ],
+    "from": [
+     240,
+     66
+    ],
+    "upto": [
+     299,
+     1000
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     189,
+     25
+    ],
+    "from": [
+     240,
+     66
+    ],
+    "upto": [
+     299,
+     1000
+    ],
+    "color": "dim",
+    "text": "{title.user}{#accent}@{#dim}{title.host}  ·  {moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "info",
+    "at": [
+     189,
+     27
+    ],
+    "from": [
+     240,
+     66
+    ],
+    "upto": [
+     299,
+     1000
+    ],
+    "modules": [
+     {
+      "type": "box",
+      "format": " Hardware "
+     },
+     {
+      "type": "host",
+      "key": "󰌢  PC",
+      "format": "{name}"
+     },
+     {
+      "type": "cpu",
+      "key": "{tree}󰻠 ",
+      "format": "{name}"
+     },
+     {
+      "type": "gpu",
+      "key": "{tree}󰍹 ",
+      "format": "{name}"
+     },
+     {
+      "type": "memory",
+      "key": "{tree}󰑭 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "disk",
+      "key": "{tree}󰋊 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "end"
+     },
+     {
+      "type": "break"
+     },
+     {
+      "type": "box",
+      "format": " Software "
+     },
+     {
+      "type": "os",
+      "key": "  OS",
+      "format": "{name}"
+     },
+     {
+      "type": "kernel",
+      "key": "{tree}󰌽 ",
+      "format": "{version}"
+     },
+     {
+      "type": "packages",
+      "key": "{tree}󰏗 ",
+      "format": "{count} programs"
+     },
+     {
+      "type": "shell",
+      "key": "{tree}󰞷 ",
+      "format": "{name} {version}"
+     },
+     {
+      "type": "end"
+     }
+    ],
+    "style": {
+     "key_color": "accent",
+     "value_color": "fg",
+     "title_color": "fg",
+     "box_color": "dim",
+     "box_style": "round",
+     "box_sides": true,
+     "box_width": 50,
+     "title_align": "left",
+     "tree": "round",
+     "separator": "  "
+    }
+   },
+   {
+    "type": "box",
+    "at": [
+     189,
+     42
+    ],
+    "size": [
+     50,
+     7
+    ],
+    "from": [
+     240,
+     66
+    ],
+    "upto": [
+     299,
+     1000
+    ],
+    "title": "{#fg}Gargantua",
+    "style": "round",
+    "color": "dim"
+   },
+   {
+    "at": [
+     191,
+     43
+    ],
+    "from": [
+     240,
+     66
+    ],
+    "upto": [
+     299,
+     1000
+    ],
+    "color": "accent",
+    "text": [
+     "󰔟  Awake",
+     "󰽥  Moon",
+     "󰖙  Hour",
+     "󰇧  Earth"
+    ]
+   },
+   {
+    "at": [
+     201,
+     43
+    ],
+    "from": [
+     240,
+     66
+    ],
+    "upto": [
+     299,
+     1000
+    ],
+    "text": [
+     "{uptime.pretty}",
+     "{moon.lit} lit",
+     "{planet.hour}"
+    ]
+   },
+   {
+    "type": "image",
+    "at": [
+     201,
+     46
+    ],
+    "size": [
+     16,
+     1
+    ],
+    "from": [
+     240,
+     66
+    ],
+    "upto": [
+     299,
+     1000
+    ],
+    "shader": "readout.hlsl",
+    "fps": 8,
+    "params": {
+     "MODE": 1,
+     "TEXT": 1
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     191,
+     47
+    ],
+    "from": [
+     240,
+     66
+    ],
+    "upto": [
+     299,
+     1000
+    ],
+    "color": "dim",
+    "text": "An hour down here is seven years up there."
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     183,
+     23
+    ],
+    "from": [
+     240,
+     26
+    ],
+    "upto": [
+     299,
+     35
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     189,
+     2
+    ],
+    "size": [
+     40,
+     5
+    ],
+    "from": [
+     240,
+     26
+    ],
+    "upto": [
+     299,
+     35
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     189,
+     8
+    ],
+    "from": [
+     240,
+     26
+    ],
+    "upto": [
+     299,
+     35
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     189,
+     9
+    ],
+    "from": [
+     240,
+     26
+    ],
+    "upto": [
+     299,
+     35
+    ],
+    "color": "dim",
+    "text": "{title.user}{#accent}@{#dim}{title.host}  ·  {moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "info",
+    "at": [
+     189,
+     11
+    ],
+    "from": [
+     240,
+     26
+    ],
+    "upto": [
+     299,
+     35
+    ],
+    "modules": [
+     {
+      "type": "box",
+      "format": " Hardware "
+     },
+     {
+      "type": "host",
+      "key": "󰌢  PC",
+      "format": "{name}"
+     },
+     {
+      "type": "cpu",
+      "key": "{tree}󰻠 ",
+      "format": "{name}"
+     },
+     {
+      "type": "gpu",
+      "key": "{tree}󰍹 ",
+      "format": "{name}"
+     },
+     {
+      "type": "memory",
+      "key": "{tree}󰑭 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "disk",
+      "key": "{tree}󰋊 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "end"
+     }
+    ],
+    "style": {
+     "key_color": "accent",
+     "value_color": "fg",
+     "title_color": "fg",
+     "box_color": "dim",
+     "box_style": "round",
+     "box_sides": true,
+     "box_width": 50,
+     "title_align": "left",
+     "tree": "round",
+     "separator": "  "
+    }
+   },
+   {
+    "type": "box",
+    "at": [
+     189,
+     19
+    ],
+    "size": [
+     50,
+     7
+    ],
+    "from": [
+     240,
+     26
+    ],
+    "upto": [
+     299,
+     35
+    ],
+    "title": "{#fg}Gargantua",
+    "style": "round",
+    "color": "dim"
+   },
+   {
+    "at": [
+     191,
+     20
+    ],
+    "from": [
+     240,
+     26
+    ],
+    "upto": [
+     299,
+     35
+    ],
+    "color": "accent",
+    "text": [
+     "󰔟  Awake",
+     "󰽥  Moon",
+     "󰖙  Hour",
+     "󰇧  Earth"
+    ]
+   },
+   {
+    "at": [
+     201,
+     20
+    ],
+    "from": [
+     240,
+     26
+    ],
+    "upto": [
+     299,
+     35
+    ],
+    "text": [
+     "{uptime.pretty}",
+     "{moon.lit} lit",
+     "{planet.hour}"
+    ]
+   },
+   {
+    "type": "image",
+    "at": [
+     201,
+     23
+    ],
+    "size": [
+     16,
+     1
+    ],
+    "from": [
+     240,
+     26
+    ],
+    "upto": [
+     299,
+     35
+    ],
+    "shader": "readout.hlsl",
+    "fps": 8,
+    "params": {
+     "MODE": 1,
+     "TEXT": 1
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     191,
+     24
+    ],
+    "from": [
+     240,
+     26
+    ],
+    "upto": [
+     299,
+     35
+    ],
+    "color": "dim",
+    "text": "An hour down here is seven years up there."
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     243,
+     33
+    ],
+    "from": [
+     300,
+     36
+    ],
+    "upto": [
+     1000,
+     43
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     249,
+     3
+    ],
+    "size": [
+     40,
+     5
+    ],
+    "from": [
+     300,
+     36
+    ],
+    "upto": [
+     1000,
+     43
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     249,
+     9
+    ],
+    "from": [
+     300,
+     36
+    ],
+    "upto": [
+     1000,
+     43
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     249,
+     10
+    ],
+    "from": [
+     300,
+     36
+    ],
+    "upto": [
+     1000,
+     43
+    ],
+    "color": "dim",
+    "text": "{title.user}{#accent}@{#dim}{title.host}  ·  {moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "info",
+    "at": [
+     249,
+     12
+    ],
+    "from": [
+     300,
+     36
+    ],
+    "upto": [
+     1000,
+     43
+    ],
+    "modules": [
+     {
+      "type": "box",
+      "format": " Hardware "
+     },
+     {
+      "type": "host",
+      "key": "󰌢  PC",
+      "format": "{name}"
+     },
+     {
+      "type": "cpu",
+      "key": "{tree}󰻠 ",
+      "format": "{name}"
+     },
+     {
+      "type": "gpu",
+      "key": "{tree}󰍹 ",
+      "format": "{name}"
+     },
+     {
+      "type": "memory",
+      "key": "{tree}󰑭 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "disk",
+      "key": "{tree}󰋊 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "end"
+     },
+     {
+      "type": "break"
+     },
+     {
+      "type": "box",
+      "format": " Software "
+     },
+     {
+      "type": "os",
+      "key": "  OS",
+      "format": "{name}"
+     },
+     {
+      "type": "kernel",
+      "key": "{tree}󰌽 ",
+      "format": "{version}"
+     },
+     {
+      "type": "packages",
+      "key": "{tree}󰏗 ",
+      "format": "{count} programs"
+     },
+     {
+      "type": "shell",
+      "key": "{tree}󰞷 ",
+      "format": "{name} {version}"
+     },
+     {
+      "type": "end"
+     }
+    ],
+    "style": {
+     "key_color": "accent",
+     "value_color": "fg",
+     "title_color": "fg",
+     "box_color": "dim",
+     "box_style": "round",
+     "box_sides": true,
+     "box_width": 50,
+     "title_align": "left",
+     "tree": "round",
+     "separator": "  "
+    }
+   },
+   {
+    "type": "box",
+    "at": [
+     249,
+     27
+    ],
+    "size": [
+     50,
+     7
+    ],
+    "from": [
+     300,
+     36
+    ],
+    "upto": [
+     1000,
+     43
+    ],
+    "title": "{#fg}Gargantua",
+    "style": "round",
+    "color": "dim"
+   },
+   {
+    "at": [
+     251,
+     28
+    ],
+    "from": [
+     300,
+     36
+    ],
+    "upto": [
+     1000,
+     43
+    ],
+    "color": "accent",
+    "text": [
+     "󰔟  Awake",
+     "󰽥  Moon",
+     "󰖙  Hour",
+     "󰇧  Earth"
+    ]
+   },
+   {
+    "at": [
+     261,
+     28
+    ],
+    "from": [
+     300,
+     36
+    ],
+    "upto": [
+     1000,
+     43
+    ],
+    "text": [
+     "{uptime.pretty}",
+     "{moon.lit} lit",
+     "{planet.hour}"
+    ]
+   },
+   {
+    "type": "image",
+    "at": [
+     261,
+     31
+    ],
+    "size": [
+     16,
+     1
+    ],
+    "from": [
+     300,
+     36
+    ],
+    "upto": [
+     1000,
+     43
+    ],
+    "shader": "readout.hlsl",
+    "fps": 8,
+    "params": {
+     "MODE": 1,
+     "TEXT": 1
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     251,
+     32
+    ],
+    "from": [
+     300,
+     36
+    ],
+    "upto": [
+     1000,
+     43
+    ],
+    "color": "dim",
+    "text": "An hour down here is seven years up there."
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     243,
+     41
+    ],
+    "from": [
+     300,
+     44
+    ],
+    "upto": [
+     1000,
+     53
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     249,
+     7
+    ],
+    "size": [
+     40,
+     5
+    ],
+    "from": [
+     300,
+     44
+    ],
+    "upto": [
+     1000,
+     53
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     249,
+     13
+    ],
+    "from": [
+     300,
+     44
+    ],
+    "upto": [
+     1000,
+     53
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     249,
+     14
+    ],
+    "from": [
+     300,
+     44
+    ],
+    "upto": [
+     1000,
+     53
+    ],
+    "color": "dim",
+    "text": "{title.user}{#accent}@{#dim}{title.host}  ·  {moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "info",
+    "at": [
+     249,
+     16
+    ],
+    "from": [
+     300,
+     44
+    ],
+    "upto": [
+     1000,
+     53
+    ],
+    "modules": [
+     {
+      "type": "box",
+      "format": " Hardware "
+     },
+     {
+      "type": "host",
+      "key": "󰌢  PC",
+      "format": "{name}"
+     },
+     {
+      "type": "cpu",
+      "key": "{tree}󰻠 ",
+      "format": "{name}"
+     },
+     {
+      "type": "gpu",
+      "key": "{tree}󰍹 ",
+      "format": "{name}"
+     },
+     {
+      "type": "memory",
+      "key": "{tree}󰑭 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "disk",
+      "key": "{tree}󰋊 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "end"
+     },
+     {
+      "type": "break"
+     },
+     {
+      "type": "box",
+      "format": " Software "
+     },
+     {
+      "type": "os",
+      "key": "  OS",
+      "format": "{name}"
+     },
+     {
+      "type": "kernel",
+      "key": "{tree}󰌽 ",
+      "format": "{version}"
+     },
+     {
+      "type": "packages",
+      "key": "{tree}󰏗 ",
+      "format": "{count} programs"
+     },
+     {
+      "type": "shell",
+      "key": "{tree}󰞷 ",
+      "format": "{name} {version}"
+     },
+     {
+      "type": "end"
+     }
+    ],
+    "style": {
+     "key_color": "accent",
+     "value_color": "fg",
+     "title_color": "fg",
+     "box_color": "dim",
+     "box_style": "round",
+     "box_sides": true,
+     "box_width": 50,
+     "title_align": "left",
+     "tree": "round",
+     "separator": "  "
+    }
+   },
+   {
+    "type": "box",
+    "at": [
+     249,
+     31
+    ],
+    "size": [
+     50,
+     7
+    ],
+    "from": [
+     300,
+     44
+    ],
+    "upto": [
+     1000,
+     53
+    ],
+    "title": "{#fg}Gargantua",
+    "style": "round",
+    "color": "dim"
+   },
+   {
+    "at": [
+     251,
+     32
+    ],
+    "from": [
+     300,
+     44
+    ],
+    "upto": [
+     1000,
+     53
+    ],
+    "color": "accent",
+    "text": [
+     "󰔟  Awake",
+     "󰽥  Moon",
+     "󰖙  Hour",
+     "󰇧  Earth"
+    ]
+   },
+   {
+    "at": [
+     261,
+     32
+    ],
+    "from": [
+     300,
+     44
+    ],
+    "upto": [
+     1000,
+     53
+    ],
+    "text": [
+     "{uptime.pretty}",
+     "{moon.lit} lit",
+     "{planet.hour}"
+    ]
+   },
+   {
+    "type": "image",
+    "at": [
+     261,
+     35
+    ],
+    "size": [
+     16,
+     1
+    ],
+    "from": [
+     300,
+     44
+    ],
+    "upto": [
+     1000,
+     53
+    ],
+    "shader": "readout.hlsl",
+    "fps": 8,
+    "params": {
+     "MODE": 1,
+     "TEXT": 1
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     251,
+     36
+    ],
+    "from": [
+     300,
+     44
+    ],
+    "upto": [
+     1000,
+     53
+    ],
+    "color": "dim",
+    "text": "An hour down here is seven years up there."
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     243,
+     51
+    ],
+    "from": [
+     300,
+     54
+    ],
+    "upto": [
+     1000,
+     65
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     249,
+     12
+    ],
+    "size": [
+     40,
+     5
+    ],
+    "from": [
+     300,
+     54
+    ],
+    "upto": [
+     1000,
+     65
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     249,
+     18
+    ],
+    "from": [
+     300,
+     54
+    ],
+    "upto": [
+     1000,
+     65
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     249,
+     19
+    ],
+    "from": [
+     300,
+     54
+    ],
+    "upto": [
+     1000,
+     65
+    ],
+    "color": "dim",
+    "text": "{title.user}{#accent}@{#dim}{title.host}  ·  {moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "info",
+    "at": [
+     249,
+     21
+    ],
+    "from": [
+     300,
+     54
+    ],
+    "upto": [
+     1000,
+     65
+    ],
+    "modules": [
+     {
+      "type": "box",
+      "format": " Hardware "
+     },
+     {
+      "type": "host",
+      "key": "󰌢  PC",
+      "format": "{name}"
+     },
+     {
+      "type": "cpu",
+      "key": "{tree}󰻠 ",
+      "format": "{name}"
+     },
+     {
+      "type": "gpu",
+      "key": "{tree}󰍹 ",
+      "format": "{name}"
+     },
+     {
+      "type": "memory",
+      "key": "{tree}󰑭 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "disk",
+      "key": "{tree}󰋊 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "end"
+     },
+     {
+      "type": "break"
+     },
+     {
+      "type": "box",
+      "format": " Software "
+     },
+     {
+      "type": "os",
+      "key": "  OS",
+      "format": "{name}"
+     },
+     {
+      "type": "kernel",
+      "key": "{tree}󰌽 ",
+      "format": "{version}"
+     },
+     {
+      "type": "packages",
+      "key": "{tree}󰏗 ",
+      "format": "{count} programs"
+     },
+     {
+      "type": "shell",
+      "key": "{tree}󰞷 ",
+      "format": "{name} {version}"
+     },
+     {
+      "type": "end"
+     }
+    ],
+    "style": {
+     "key_color": "accent",
+     "value_color": "fg",
+     "title_color": "fg",
+     "box_color": "dim",
+     "box_style": "round",
+     "box_sides": true,
+     "box_width": 50,
+     "title_align": "left",
+     "tree": "round",
+     "separator": "  "
+    }
+   },
+   {
+    "type": "box",
+    "at": [
+     249,
+     36
+    ],
+    "size": [
+     50,
+     7
+    ],
+    "from": [
+     300,
+     54
+    ],
+    "upto": [
+     1000,
+     65
+    ],
+    "title": "{#fg}Gargantua",
+    "style": "round",
+    "color": "dim"
+   },
+   {
+    "at": [
+     251,
+     37
+    ],
+    "from": [
+     300,
+     54
+    ],
+    "upto": [
+     1000,
+     65
+    ],
+    "color": "accent",
+    "text": [
+     "󰔟  Awake",
+     "󰽥  Moon",
+     "󰖙  Hour",
+     "󰇧  Earth"
+    ]
+   },
+   {
+    "at": [
+     261,
+     37
+    ],
+    "from": [
+     300,
+     54
+    ],
+    "upto": [
+     1000,
+     65
+    ],
+    "text": [
+     "{uptime.pretty}",
+     "{moon.lit} lit",
+     "{planet.hour}"
+    ]
+   },
+   {
+    "type": "image",
+    "at": [
+     261,
+     40
+    ],
+    "size": [
+     16,
+     1
+    ],
+    "from": [
+     300,
+     54
+    ],
+    "upto": [
+     1000,
+     65
+    ],
+    "shader": "readout.hlsl",
+    "fps": 8,
+    "params": {
+     "MODE": 1,
+     "TEXT": 1
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     251,
+     41
+    ],
+    "from": [
+     300,
+     54
+    ],
+    "upto": [
+     1000,
+     65
+    ],
+    "color": "dim",
+    "text": "An hour down here is seven years up there."
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     243,
+     63
+    ],
+    "from": [
+     300,
+     66
+    ],
+    "upto": [
+     1000,
+     1000
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     249,
+     18
+    ],
+    "size": [
+     40,
+     5
+    ],
+    "from": [
+     300,
+     66
+    ],
+    "upto": [
+     1000,
+     1000
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     249,
+     24
+    ],
+    "from": [
+     300,
+     66
+    ],
+    "upto": [
+     1000,
+     1000
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     249,
+     25
+    ],
+    "from": [
+     300,
+     66
+    ],
+    "upto": [
+     1000,
+     1000
+    ],
+    "color": "dim",
+    "text": "{title.user}{#accent}@{#dim}{title.host}  ·  {moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "info",
+    "at": [
+     249,
+     27
+    ],
+    "from": [
+     300,
+     66
+    ],
+    "upto": [
+     1000,
+     1000
+    ],
+    "modules": [
+     {
+      "type": "box",
+      "format": " Hardware "
+     },
+     {
+      "type": "host",
+      "key": "󰌢  PC",
+      "format": "{name}"
+     },
+     {
+      "type": "cpu",
+      "key": "{tree}󰻠 ",
+      "format": "{name}"
+     },
+     {
+      "type": "gpu",
+      "key": "{tree}󰍹 ",
+      "format": "{name}"
+     },
+     {
+      "type": "memory",
+      "key": "{tree}󰑭 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "disk",
+      "key": "{tree}󰋊 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "end"
+     },
+     {
+      "type": "break"
+     },
+     {
+      "type": "box",
+      "format": " Software "
+     },
+     {
+      "type": "os",
+      "key": "  OS",
+      "format": "{name}"
+     },
+     {
+      "type": "kernel",
+      "key": "{tree}󰌽 ",
+      "format": "{version}"
+     },
+     {
+      "type": "packages",
+      "key": "{tree}󰏗 ",
+      "format": "{count} programs"
+     },
+     {
+      "type": "shell",
+      "key": "{tree}󰞷 ",
+      "format": "{name} {version}"
+     },
+     {
+      "type": "end"
+     }
+    ],
+    "style": {
+     "key_color": "accent",
+     "value_color": "fg",
+     "title_color": "fg",
+     "box_color": "dim",
+     "box_style": "round",
+     "box_sides": true,
+     "box_width": 50,
+     "title_align": "left",
+     "tree": "round",
+     "separator": "  "
+    }
+   },
+   {
+    "type": "box",
+    "at": [
+     249,
+     42
+    ],
+    "size": [
+     50,
+     7
+    ],
+    "from": [
+     300,
+     66
+    ],
+    "upto": [
+     1000,
+     1000
+    ],
+    "title": "{#fg}Gargantua",
+    "style": "round",
+    "color": "dim"
+   },
+   {
+    "at": [
+     251,
+     43
+    ],
+    "from": [
+     300,
+     66
+    ],
+    "upto": [
+     1000,
+     1000
+    ],
+    "color": "accent",
+    "text": [
+     "󰔟  Awake",
+     "󰽥  Moon",
+     "󰖙  Hour",
+     "󰇧  Earth"
+    ]
+   },
+   {
+    "at": [
+     261,
+     43
+    ],
+    "from": [
+     300,
+     66
+    ],
+    "upto": [
+     1000,
+     1000
+    ],
+    "text": [
+     "{uptime.pretty}",
+     "{moon.lit} lit",
+     "{planet.hour}"
+    ]
+   },
+   {
+    "type": "image",
+    "at": [
+     261,
+     46
+    ],
+    "size": [
+     16,
+     1
+    ],
+    "from": [
+     300,
+     66
+    ],
+    "upto": [
+     1000,
+     1000
+    ],
+    "shader": "readout.hlsl",
+    "fps": 8,
+    "params": {
+     "MODE": 1,
+     "TEXT": 1
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     251,
+     47
+    ],
+    "from": [
+     300,
+     66
+    ],
+    "upto": [
+     1000,
+     1000
+    ],
+    "color": "dim",
+    "text": "An hour down here is seven years up there."
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     243,
+     23
+    ],
+    "from": [
+     300,
+     26
+    ],
+    "upto": [
+     1000,
+     35
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     249,
+     2
+    ],
+    "size": [
+     40,
+     5
+    ],
+    "from": [
+     300,
+     26
+    ],
+    "upto": [
+     1000,
+     35
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     249,
+     8
+    ],
+    "from": [
+     300,
+     26
+    ],
+    "upto": [
+     1000,
+     35
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     249,
+     9
+    ],
+    "from": [
+     300,
+     26
+    ],
+    "upto": [
+     1000,
+     35
+    ],
+    "color": "dim",
+    "text": "{title.user}{#accent}@{#dim}{title.host}  ·  {moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "info",
+    "at": [
+     249,
+     11
+    ],
+    "from": [
+     300,
+     26
+    ],
+    "upto": [
+     1000,
+     35
+    ],
+    "modules": [
+     {
+      "type": "box",
+      "format": " Hardware "
+     },
+     {
+      "type": "host",
+      "key": "󰌢  PC",
+      "format": "{name}"
+     },
+     {
+      "type": "cpu",
+      "key": "{tree}󰻠 ",
+      "format": "{name}"
+     },
+     {
+      "type": "gpu",
+      "key": "{tree}󰍹 ",
+      "format": "{name}"
+     },
+     {
+      "type": "memory",
+      "key": "{tree}󰑭 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "disk",
+      "key": "{tree}󰋊 ",
+      "format": "{used} / {total} {#dim}({percent}){#}"
+     },
+     {
+      "type": "end"
+     }
+    ],
+    "style": {
+     "key_color": "accent",
+     "value_color": "fg",
+     "title_color": "fg",
+     "box_color": "dim",
+     "box_style": "round",
+     "box_sides": true,
+     "box_width": 50,
+     "title_align": "left",
+     "tree": "round",
+     "separator": "  "
+    }
+   },
+   {
+    "type": "box",
+    "at": [
+     249,
+     19
+    ],
+    "size": [
+     50,
+     7
+    ],
+    "from": [
+     300,
+     26
+    ],
+    "upto": [
+     1000,
+     35
+    ],
+    "title": "{#fg}Gargantua",
+    "style": "round",
+    "color": "dim"
+   },
+   {
+    "at": [
+     251,
+     20
+    ],
+    "from": [
+     300,
+     26
+    ],
+    "upto": [
+     1000,
+     35
+    ],
+    "color": "accent",
+    "text": [
+     "󰔟  Awake",
+     "󰽥  Moon",
+     "󰖙  Hour",
+     "󰇧  Earth"
+    ]
+   },
+   {
+    "at": [
+     261,
+     20
+    ],
+    "from": [
+     300,
+     26
+    ],
+    "upto": [
+     1000,
+     35
+    ],
+    "text": [
+     "{uptime.pretty}",
+     "{moon.lit} lit",
+     "{planet.hour}"
+    ]
+   },
+   {
+    "type": "image",
+    "at": [
+     261,
+     23
+    ],
+    "size": [
+     16,
+     1
+    ],
+    "from": [
+     300,
+     26
+    ],
+    "upto": [
+     1000,
+     35
+    ],
+    "shader": "readout.hlsl",
+    "fps": 8,
+    "params": {
+     "MODE": 1,
+     "TEXT": 1
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     251,
+     24
+    ],
+    "from": [
+     300,
+     26
+    ],
+    "upto": [
+     1000,
+     35
+    ],
+    "color": "dim",
+    "text": "An hour down here is seven years up there."
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     56,
+     16
+    ],
+    "from": [
+     60,
+     22
+    ],
+    "upto": [
+     84,
+     1000
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     19
+    ],
+    "size": [
+     24,
+     3
+    ],
+    "from": [
+     60,
+     22
+    ],
+    "upto": [
+     84,
+     1000
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     30,
+     19
+    ],
+    "from": [
+     60,
+     22
+    ],
+    "upto": [
+     84,
+     1000
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     30,
+     20
+    ],
+    "from": [
+     60,
+     22
+    ],
+    "upto": [
+     84,
+     1000
+    ],
+    "color": "dim",
+    "text": "{moon.phase} moon, {moon.age} days old"
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     2
+    ],
+    "size": [
+     81,
+     18
+    ],
+    "from": [
+     85,
+     22
+    ],
+    "upto": [
+     109,
+     1000
+    ],
+    "anchor": true
+   },
+   {
+    "type": "image",
+    "at": [
+     3,
+     21
+    ],
+    "size": [
+     24,
+     3
+    ],
+    "from": [
+     85,
+     22
+    ],
+    "upto": [
+     109,
+     1000
+    ],
+    "shader": "readout.hlsl",
+    "fps": 2,
+    "params": {
+     "MODE": 0
+    },
+    "style": {
+     "render": "pixels"
+    }
+   },
+   {
+    "at": [
+     30,
+     21
+    ],
+    "from": [
+     85,
+     22
+    ],
+    "upto": [
+     109,
+     1000
+    ],
+    "bold": true,
+    "text": "{date.weekday}, the {date.day-ordinal} of {date.month-name}"
+   },
+   {
+    "at": [
+     30,
+     22
+    ],
+    "from": [
+     85,
+     22
+    ],
+    "upto": [
+     109,
+     1000
+    ],
+    "color": "dim",
+    "text": "{moon.phase} moon, {moon.age} days old"
+   }
+  ]
+ },
+ "overlay": [
+  {
+   "shader": "hole.hlsl",
+   "fps": 24,
+   "groups": [
+    128,
+    80,
+    1
+   ],
+   "state": 657408,
+   "unfocused": "pause",
+   "$where": "In the place the splash keeps for it (the image with \"anchor\"): one ray of light per dot, one dot per thread of update."
+  },
+  {
+   "shader": "astronaut.hlsl",
+   "images": "astronaut.png",
+   "fps": 24,
+   "state": 3,
+   "audio": true,
+   "unfocused": "pause",
+   "$frames": "astronaut.py draws the sheet",
+   "params": {
+    "SHEET": [
+     4,
+     6
+    ],
+    "IDLE": [
+     0,
+     4,
+     3
+    ],
+    "WALK": [
+     4,
+     4,
+     10
+    ],
+    "BUSY": [
+     4,
+     4,
+     10
+    ],
+    "SLEEP": [
+     8,
+     2,
+     1
+    ],
+    "POKE": [
+     10,
+     2,
+     6,
+     3
+    ],
+    "FAIL": [
+     12,
+     4,
+     8,
+     2
+    ],
+    "DONE": [
+     16,
+     2,
+     4,
+     3
+    ],
+    "TYPE": [
+     18,
+     2,
+     4
+    ],
+    "DANCE": [
+     20,
+     4,
+     4
+    ],
+    "MOVE": 2,
+    "HOME": [
+     0.94,
+     0.88
+    ],
+    "SPEED": 16,
+    "REST": [
+     4,
+     10
+    ],
+    "BOB": 2,
+    "HOP": 2,
+    "DOT": 2
+   }
+  }
+ ]
+}

@@ -88,6 +88,8 @@ struct Pass {
     images: ID3D11ShaderResourceView,
     sizes: Vec<(u32, u32)>,
     state: (ID3D11UnorderedAccessView, ID3D11ShaderResourceView),
+    /// Grupos de `update` (0: los que cubren la ventana de a 8 pixeles).
+    groups: [u32; 3],
     fps: u16,
     pause: bool,
     audio: bool,
@@ -138,6 +140,8 @@ pub struct Overlay {
     pub focused: bool,
     /// Windows dijo que la ventana no se ve (tapada entera, pantalla bloqueada).
     pub hidden: bool,
+    /// Donde quedo la imagen del splash con `"anchor": true` (`Anchor`), en pixeles.
+    pub anchor: [f32; 4],
 }
 
 impl Default for Overlay {
@@ -166,6 +170,7 @@ impl Default for Overlay {
             ear: Ear::default(),
             focused: true,
             hidden: false,
+            anchor: [0.0; 4],
         }
     }
 }
@@ -237,6 +242,7 @@ impl Overlay {
                     images: fx::images(dev, &imgs)?,
                     sizes: b.imgs.iter().map(|i| (i.w, i.h)).collect(),
                     state: fx::state(dev, b.layer.state)?,
+                    groups: b.layer.groups,
                     fps: b.layer.fps,
                     pause: b.layer.pause,
                     audio: b.layer.audio,
@@ -358,6 +364,7 @@ impl Overlay {
         u.focus = self.focused as u32 as f32;
         u.mouse = [self.mouse[0], self.mouse[1], (now - self.mouse_at) as f32, self.mouse_down as u32 as f32];
         u.shell = [self.busy as u32 as f32, (now - self.busy_at) as f32, self.code as f32, self.done as f32];
+        u.anchor = self.anchor;
         u.tell_time();
         if let Some(t) = &self.tap {
             u.hear(self.ear.listen(t, now));
@@ -389,7 +396,10 @@ impl Overlay {
                 ctx.CSSetConstantBuffers(0, Some(&[Some(g.consts.clone())]));
                 ctx.CSSetShaderResources(0, Some(&inputs));
                 ctx.CSSetUnorderedAccessViews(0, 1, Some(&Some(p.state.0.clone())), None);
-                ctx.Dispatch(1, 1, 1);
+                let [gx, gy, gz] = p.groups;
+                let gx = if gx == 0 { g.size.0.div_ceil(8) } else { gx };
+                let gy = if gy == 0 { g.size.1.div_ceil(8) } else { gy };
+                ctx.Dispatch(gx.max(1), gy.max(1), gz.max(1));
                 ctx.CSSetUnorderedAccessViews(0, 1, Some(&None), None);
                 ctx.CSSetShaderResources(0, Some(&[None, None]));
             }

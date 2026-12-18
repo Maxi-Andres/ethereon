@@ -155,6 +155,9 @@ pub struct Live {
     cv: Condvar,
     dead: AtomicBool,
     created: Instant,
+    /// La imagen marca un lugar para el overlay (`"anchor": true` en el diseño): view.rs anota donde
+    /// queda en la pantalla y el overlay lo lee como `Anchor`.
+    pub anchor: AtomicBool,
 }
 
 impl Drop for Live {
@@ -393,6 +396,7 @@ fn add(r: &mut Registry, cols: u16, rows: u16, speed: f32, src: Box<dyn Source>)
         cv: Condvar::new(),
         dead: AtomicBool::new(false),
         created: Instant::now(),
+        anchor: AtomicBool::new(false),
     });
     r.by_id.insert(id, live.clone());
     let l2 = live.clone();

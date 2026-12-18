@@ -7,15 +7,17 @@
 //! varias no la hace parpadear.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
+use alacritty_terminal::grid::Dimensions;
+
 use crate::config::Palette;
-use crate::emu::{Emu, Listener, Shared};
+use crate::emu::{Emu, Listener, Shared, Size};
 use crate::pty;
 use crate::view::ViewState;
 
@@ -39,6 +41,12 @@ pub struct Session {
     seen: Option<(String, Instant)>,
     /// La shell ya aviso alguna carpeta (la primera vale enseguida: es donde la dejo su perfil).
     reported: bool,
+    /// El splash, para armarlo de nuevo si la ventana cambia de tamaño antes de usar la pestaña.
+    pub splash: Option<Arc<crate::splash::Redo>>,
+    /// Sube con cada cambio de tamaño: un splash que termina de armarse tarde no pisa uno mas nuevo.
+    splash_gen: Arc<AtomicU64>,
+    /// Para avisarle a la ventana que hay algo nuevo que dibujar (como con la salida de la shell).
+    poke: (Target, u32),
 }
 
 /// El nombre de la carpeta: lo ultimo de la ruta, o la unidad ("C:") si es la raiz.
@@ -110,7 +118,7 @@ impl Session {
         let (tx, rx) = std::sync::mpsc::channel();
         let emu = Arc::new(Mutex::new(Emu::new(cols, rows, Listener { tx: tx.clone(), shared: shared.clone() })));
         let wake = Arc::new(AtomicBool::new(false));
-        let (t1, t2) = (target.clone(), target);
+        let (t1, t2, t3) = (target.clone(), target.clone(), target);
         let w1 = wake.clone();
         let pty = pty::spawn(
             &shell,
@@ -137,7 +145,69 @@ impl Session {
             (Some(d), _) => folder_name(d),
             (None, _) => "This PC".to_string(),
         };
-        Ok(Session { id, shell, emu, shared, pty, wake, v, exited: None, scrollbar_until: None, label, reported: false, seen: start.map(|d| (d, Instant::now().checked_sub(FOLDER_DELAY).unwrap_or_else(Instant::now))) })
+        let seen = start.map(|d| (d, Instant::now().checked_sub(FOLDER_DELAY).unwrap_or_else(Instant::now)));
+        Ok(Session { id, shell, emu, shared, pty, wake, v, exited: None, scrollbar_until: None, label, reported: false, seen, splash: None, splash_gen: Arc::new(AtomicU64::new(0)), poke: (t3, wake_msg) })
+    }
+
+    /// La grilla y la ConPTY con otro tamaño. Si la pestaña no se uso y el splash sigue ahi, se borra
+    /// antes (en blanco, sus filas se acomodan igual que las de ConPTY, que nunca lo tuvo) y se arma
+    /// de nuevo para el tamaño nuevo (`relayout`).
+    pub fn resize(&mut self, cols: usize, rows: usize) {
+        {
+            let mut emu = self.emu.lock().unwrap();
+            if self.splash.is_some() && !emu.used && emu.splash_size.is_some() {
+                if let Some(end) = emu.splash_end() {
+                    emu.clear_splash(end);
+                    emu.splash_size = Some((0, 0));
+                }
+            }
+            emu.term.resize(Size { cols, rows });
+        }
+        self.pty.resize(cols as u16, rows as u16);
+        self.relayout();
+    }
+
+    /// Si el splash esta armado para otro tamaño que el de la grilla, lo arma de nuevo en otro hilo,
+    /// en las filas de arriba del prompt (el prompt queda donde esta: ConPTY lo tiene ahi). Se llama
+    /// al cambiar el tamaño y cada tanto (la ventana pudo cambiar mientras se armaba el primero).
+    pub fn relayout(&mut self) {
+        let Some(redo) = self.splash.clone() else { return };
+        let (cols, rows, end) = {
+            let mut emu = self.emu.lock().unwrap();
+            let Some(was) = emu.splash_size else { return };
+            let end = emu.splash_end();
+            if emu.used || end.is_none() {
+                // Ya se uso, o el splash se fue (se borro la pantalla): queda como esta.
+                self.splash = None;
+                return;
+            }
+            let (cols, rows) = (emu.term.columns(), emu.term.screen_lines());
+            if was == (cols, rows) {
+                return;
+            }
+            emu.splash_size = Some((cols, rows));
+            (cols, rows, end.unwrap_or(0))
+        };
+        let gen = self.splash_gen.fetch_add(1, Ordering::AcqRel) + 1;
+        let (emu, last, poke, wake) = (self.emu.clone(), self.splash_gen.clone(), self.poke.clone(), self.wake.clone());
+        let id = self.id;
+        let _ = std::thread::Builder::new().name("splash-again".into()).spawn(move || {
+            // Mientras se arrastra el borde llegan muchos: se arma el del ultimo.
+            std::thread::sleep(Duration::from_millis(150));
+            if last.load(Ordering::Acquire) != gen || end < 1 {
+                return;
+            }
+            let Some(bytes) = redo.bytes(cols.min(u16::MAX as usize) as u16, (end + 1) as u16) else { return };
+            let mut e = emu.lock().unwrap();
+            if last.load(Ordering::Acquire) != gen || e.used || e.splash_end() != Some(end) || (e.term.columns(), e.term.screen_lines()) != (cols, rows) {
+                return;
+            }
+            e.put_splash(end, &bytes, (cols, rows));
+            drop(e);
+            if !wake.swap(true, Ordering::AcqRel) {
+                poke.0.post(poke.1, WPARAM(id), LPARAM(0));
+            }
+        });
     }
 
     /// Carpeta actual de la shell, si la aviso.

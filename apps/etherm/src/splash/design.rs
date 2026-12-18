@@ -333,7 +333,9 @@ impl Design {
         if found.is_empty() && !names.is_empty() {
             o.issue("images", format!("no images at {}", names.join(", ")), false);
         }
-        let shader = o.text("shader");
+        // Un lugar para el overlay sin imagen ni shader: una imagen vacia, que no se mueve.
+        let only_place = o.flag("anchor", false) && names.is_empty() && o.text("shader").is_none();
+        let shader = o.text("shader").or(only_place.then_some("blank"));
         let moves = o.text("transition");
         let always = shader.is_some();
         let params = o.obj("params").map(|p| self.params(&p)).unwrap_or_default();
@@ -368,7 +370,7 @@ impl Design {
         let state = o.int("state", 1, 1, 1 << 20) as u32;
         let tint = o.want("tint", "a color", |v| self.color(v));
         let speed = o.num("speed", 1.0, 0.1, 4.0);
-        let still = o.flag("still", false);
+        let still = o.flag("still", false) || only_place;
         let cfg = self.style(o);
         let fit = match cfg.splash_media.fit.or(cs::Fit::Contain) {
             cs::Fit::Contain => Fit::Contain,
@@ -726,10 +728,14 @@ pub fn build(d: &Design, ctx: &Ctx, cols: u16, rows: u16, art: &mut Art) -> Buil
                 let (c, r) = (place(c0, w, iw), place(r0, h, ih));
                 // Entera en la ventana: una imagen que no entra correria la pantalla.
                 let inside = c >= 1 && r >= 1 && r + ih - 1 <= h;
+                let anchor = o.flag("anchor", false);
                 if let (Some(m), true) = (d.image(&o, i, iw as u16, ih as u16), shows && inside) {
                     match art(&m, iw as u16, ih as u16) {
                         // Un archivo solo ocupa lo que mide: centrado en su lugar.
                         Some(l) => {
+                            if anchor {
+                                l.anchor.store(true, std::sync::atomic::Ordering::Relaxed);
+                            }
                             bottom = bottom.max(r + ih - 1);
                             images.push((r + (ih - l.rows as i64).max(0) / 2, c + (iw - l.cols as i64).max(0) / 2, l.id));
                         }
@@ -827,6 +833,8 @@ pub struct OverlayLayer {
     pub files: Vec<PathBuf>,
     pub fps: u16,
     pub state: u32,
+    /// Cuantos grupos de `update` por cuadro ([1, 1, 1]; 0: los que cubren la ventana de a 8 pixeles).
+    pub groups: [u32; 3],
     /// Sin el foco se queda quieto.
     pub pause: bool,
     /// Escucha lo que suena en la PC (audio.rs).
@@ -860,6 +868,13 @@ pub fn overlays(d: &Design) -> (Vec<OverlayLayer>, Vec<Issue>) {
             Some(s) => Code::read(&d.dir, s, params).and_then(|c| if c.has("overlay") { Ok(c) } else { Err("needs float4 overlay(float2 px)".into()) }),
         };
         let (fps, state) = (o.int("fps", 30, 1, 60) as u16, o.int("state", 1, 1, 1 << 20) as u32);
+        let groups = o
+            .want("groups", "[x, y, z]: how many groups of update (0: enough for the window, 8 pixels each)", |v| {
+                let g = v.as_array()?;
+                let n = |i: usize| g.get(i).map_or(Some(1), |x| x.as_u64().filter(|n| *n <= 65535).map(|n| n as u32));
+                Some([n(0)?, n(1)?, n(2)?.max(1)])
+            })
+            .unwrap_or([1, 1, 1]);
         let pause = o.one_of("unfocused", &["run", "pause"]) == "pause";
         let on = o.flag("on", true);
         let audio = o.flag("audio", false);
@@ -871,7 +886,7 @@ pub fn overlays(d: &Design) -> (Vec<OverlayLayer>, Vec<Issue>) {
         }
         o.done();
         match code {
-            Ok(code) if on => out.push(OverlayLayer { code, files: found.into_iter().take(fx::MAX_IMAGES).collect(), fps, state, pause, audio }),
+            Ok(code) if on => out.push(OverlayLayer { code, files: found.into_iter().take(fx::MAX_IMAGES).collect(), fps, state, groups, pause, audio }),
             Ok(_) => {}
             Err(e) => o.issue("shader", e, true),
         }

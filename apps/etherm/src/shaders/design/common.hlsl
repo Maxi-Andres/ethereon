@@ -32,6 +32,8 @@ cbuffer Globals : register(b0) {
     float4 Beat;          // 1 en el golpe y baja a 0, segundos desde el ultimo, cuantos hubo, 1 si suena algo
     float4 Spectrum[16];  // 64 bandas, de grave a agudo: spectrum_at
     float4 Wave[64];      // la onda, 256 puntos: wave_at
+    // Overlay: la imagen del splash con "anchor": true (x, y, ancho, alto en pixeles); ancho 0 si no se ve.
+    float4 Anchor;
 };
 // Para un shader que tambien quiera andar en un Etherm de antes: #ifdef ETHERM_AUDIO.
 #define ETHERM_AUDIO 1

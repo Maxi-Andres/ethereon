@@ -73,7 +73,6 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use chrome::{Chrome, Geom, Hit};
 use config::{Apply, Config, Style};
-use emu::Size;
 use render::{Consts, GpuCell, Renderer};
 use session::{Session, Target};
 use ui::Quad;
@@ -643,9 +642,8 @@ impl App {
         }
         self.cols = cols;
         self.rows = rows;
-        for t in &self.tabs {
-            t.emu.lock().unwrap().term.resize(Size { cols, rows });
-            t.pty.resize(cols as u16, rows as u16);
+        for t in &mut self.tabs {
+            t.resize(cols, rows);
         }
     }
 
@@ -926,6 +924,7 @@ impl App {
         // Paquete D: con Enter la shell deja de esperar un comando (shell::reapply).
         if bytes.contains(&b'\r') {
             emu.at_prompt = false;
+            emu.used = true;
         }
         if emu.term.grid().display_offset() != 0 {
             emu.term.scroll_display(Scroll::Bottom);
@@ -991,13 +990,17 @@ impl App {
         let look = self.style_for(&shell.profile);
         // `[splash] tabs = "all"`: tambien en las pestañas nuevas.
         let tab_cfg = self.tab_cfg(&shell.profile).into_owned();
-        let pre: Option<pty::Pre> = (tab_cfg.splash.tabs == config::sections::splash::Tabs::All).then(|| {
-            let sp = splash::start(&tab_cfg, &look, &shell, cwd.as_deref().or(start_dir(&tab_cfg, &shell, None).as_deref()), self.cols as u16, self.rows as u16);
+        let all = tab_cfg.splash.tabs == config::sections::splash::Tabs::All;
+        let splash_dir = cwd.clone().or_else(|| start_dir(&tab_cfg, &shell, None));
+        let pre: Option<pty::Pre> = all.then(|| {
+            let sp = splash::start(&tab_cfg, &look, &shell, splash_dir.as_deref(), self.cols as u16, self.rows as u16);
             Box::new(move || sp.wait()) as pty::Pre
         });
+        let redo = all.then(|| splash::redo(&tab_cfg, &look, &shell, splash_dir.as_deref())).flatten().map(std::sync::Arc::new);
         let pal = look.palette;
         match Session::spawn(self.next_id, shell, cwd.as_deref(), self.cols, self.rows, pal, v, Target::new(self.hwnd), WM_WAKE, WM_EXIT, pre) {
-            Ok(t) => {
+            Ok(mut t) => {
+                t.splash = redo;
                 let m = self.metrics();
                 *t.shared.size.lock().unwrap() = alacritty_terminal::event::WindowSize { num_lines: self.rows as u16, num_cols: self.cols as u16, cell_width: m.cell_w as u16, cell_height: m.cell_h as u16 };
                 let at = (self.active + 1).min(self.tabs.len());
@@ -1526,9 +1529,10 @@ impl App {
                 // Un panel no recibe WM_DPICHANGED: se mira aca (y con cada `bounds`).
                 self.embed_dpi();
                 let mut dirty = self.tab().emu.lock().unwrap().tick();
-                // Las pestañas siguen la carpeta de su shell.
+                // Las pestañas siguen la carpeta de su shell; el splash, el tamaño de la ventana.
                 for t in &mut self.tabs {
                     dirty |= t.update_label();
+                    t.relayout();
                 }
                 if dirty {
                     self.render();
@@ -2596,6 +2600,7 @@ fn run() -> Result<(), String> {
     let cwd = start_dir(&loaded.cfg, &shell, cwd);
     let splash_on = loaded.cfg.startup.splash != config::sections::window::Splash::Off && !settings_only;
     let splash = splash_on.then(|| splash::start(own.as_ref().unwrap_or(&loaded.cfg), &style, &shell, cwd.as_deref(), style.cols, style.rows));
+    let redo = splash_on.then(|| splash::redo(own.as_ref().unwrap_or(&loaded.cfg), &style, &shell, cwd.as_deref())).flatten().map(std::sync::Arc::new);
     // 2. La shell de la primera pestaña: avisa a la ventana cuando exista (Target).
     let target = Target::later();
     let notice = loaded.message();
@@ -2618,6 +2623,7 @@ fn run() -> Result<(), String> {
         pty::timed(&mut first_shell, pty::process_start());
     }
     let mut first = Session::spawn(0, first_shell, cwd.as_deref(), cols, rows, first_pal, v, target.clone(), WM_WAKE, WM_EXIT, pre)?;
+    first.splash = redo;
     trace::mark("shell-started");
     // 3. Direct3D, DirectWrite y los atlas, con la escala del monitor principal (donde abre la ventana).
     let dpi0 = primary_dpi();

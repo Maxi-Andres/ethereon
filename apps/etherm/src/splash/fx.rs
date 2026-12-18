@@ -19,10 +19,12 @@ use crate::config::Palette;
 
 const COMMON: &str = include_str!("../shaders/design/common.hlsl");
 /// Los que trae Etherm.
-pub const BUILTIN: [(&str, &str); 3] = [
+pub const BUILTIN: [(&str, &str); 4] = [
     ("dust", include_str!("../shaders/design/dust.hlsl")),
     ("fade", include_str!("../shaders/design/fade.hlsl")),
     ("burn", include_str!("../shaders/design/burn.hlsl")),
+    // Una imagen vacia: el lugar que marca `"anchor": true` sin nada propio (lo dibuja el overlay).
+    ("blank", "float4 image(float2 px) { return 0; }"),
 ];
 /// Hasta cuantas imagenes ve un shader (`ImageSize` de common.hlsl).
 pub const MAX_IMAGES: usize = 16;
@@ -60,6 +62,9 @@ pub struct Globals {
     pub beat: [f32; 4],
     pub spectrum: [f32; audio::BANDS],
     pub wave: [f32; audio::WAVE],
+    /// Overlay: donde esta la imagen del splash marcada con `"anchor": true` (x, y, ancho, alto en
+    /// pixeles de la ventana); ancho 0 si no se ve.
+    pub anchor: [f32; 4],
 }
 
 pub fn rgba(c: u32) -> [f32; 4] {
@@ -259,9 +264,10 @@ mod tests {
     /// El cbuffer mide lo mismo en los dos lados: el ultimo campo cae donde dice HLSL.
     #[test]
     fn globals_match_the_shader() {
-        assert_eq!(std::mem::size_of::<Globals>(), 16 * (6 + 16 + 3 + 2 + 2 + 16 + 2 + 16 + 64));
+        assert_eq!(std::mem::size_of::<Globals>(), 16 * (6 + 16 + 3 + 2 + 2 + 16 + 2 + 16 + 64 + 1));
         assert_eq!(std::mem::offset_of!(Globals, image_size), 16 * 29);
         assert_eq!(std::mem::offset_of!(Globals, audio), 16 * 45);
+        assert_eq!(std::mem::offset_of!(Globals, anchor), 16 * (47 + 16 + 64));
         assert_eq!(std::mem::offset_of!(Globals, cell) % 16, 0);
     }
 

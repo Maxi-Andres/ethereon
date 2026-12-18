@@ -219,6 +219,9 @@ fn check(a: &Args, cfg: &Config, look: &Style, log: &mut String) -> std::result:
         let mut emu = crate::emu::Emu::new(a.cols as usize, a.rows as usize, crate::emu::Listener { tx, shared });
         emu.feed(&b.bytes.unwrap_or_default());
         emu.feed(&crate::settings::sample::prompt_only(None, None));
+        // Lo que ya se escribio a esta altura (para los overlays que miran el teclado).
+        let mut typed = typed_at(clock);
+        emu.feed(&TYPED.as_bytes()[..typed]);
         let mut v = crate::view::ViewState { focused: true, cursor_on: true, link: None, search: None, highlighter: None, hud: None, message: None, notice: None, hints: None };
         for _ in 0..2 {
             crate::view::build(&mut emu, &mut r, &mut v, pal, &mut cells);
@@ -246,7 +249,15 @@ fn check(a: &Args, cfg: &Config, look: &Style, log: &mut String) -> std::result:
             clock += 1.0 / 30.0;
             r.over.clock = Some(clock);
             let s = Instant::now();
-            if !r.over.ready(w, h) {
+            let want = typed_at(clock);
+            if want > typed {
+                emu.feed(&TYPED.as_bytes()[typed..want]);
+                typed = want;
+                crate::view::build(&mut emu, &mut r, &mut v, pal, &mut cells);
+                r.place_over(&consts, 1.0);
+                r.over.typed();
+                r.draw(&cells, &consts, &[]).map_err(gpu)?;
+            } else if !r.over.ready(w, h) {
                 r.draw(&cells, &consts, &[]).map_err(gpu)?;
             } else {
                 r.draw_over(&[]).map_err(gpu)?;
@@ -284,6 +295,18 @@ fn check(a: &Args, cfg: &Config, look: &Style, log: &mut String) -> std::result:
         let _ = writeln!(log, "overlay: {} frames, {:.2} ms each", over_cost.1, over_cost.0.as_secs_f64() * 1000.0 / over_cost.1 as f64);
     }
     Ok(ok)
+}
+
+/// Un comando de mentira que se escribe solo desde el segundo 2, una letra cada 0.14 s: asi se ve lo
+/// que hace un overlay con el teclado (`KeyTime`, `Cursor`).
+const TYPED: &str = "claude --continue";
+
+fn typed_at(t: f64) -> usize {
+    if t < 2.0 {
+        0
+    } else {
+        (((t - 2.0) / 0.14) as usize + 1).min(TYPED.len())
+    }
 }
 
 #[cfg(test)]

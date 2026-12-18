@@ -298,6 +298,8 @@ pub fn build(emu: &mut Emu, r: &mut Renderer, v: &mut ViewState, pal: &Palette, 
     let mut spill_slot = 0u32;
     let mut text = String::new();
     let mut marks: Vec<(usize, Mark)> = Vec::new();
+    // La imagen que marca un lugar para el overlay (`"anchor": true`), si se ve.
+    let mut anchor: Option<[i32; 4]> = None;
 
     for item in content.display_iter {
         let row = item.point.line.0 + offset;
@@ -363,7 +365,12 @@ pub fn build(emu: &mut Emu, r: &mut Renderer, v: &mut ViewState, pal: &Palette, 
             g.fg = bg;
             let at = match emu.images.map.get(&id) {
                 Some(img) => r.image(id, img),
-                None => emu.images.live.get(&id).and_then(|l| r.live(l)),
+                None => emu.images.live.get(&id).and_then(|l| {
+                    if l.anchor.load(std::sync::atomic::Ordering::Relaxed) && anchor.is_none() {
+                        anchor = Some([item.point.column.0 as i32 - tc as i32, row - tr as i32, l.cols as i32, l.rows as i32]);
+                    }
+                    r.live(l)
+                }),
             };
             if let Some((ox, oy)) = at {
                 g.glyph = (ox + tc * IMAGE_CELL.0) | ((oy + tr * IMAGE_CELL.1) << 16);
@@ -446,6 +453,8 @@ pub fn build(emu: &mut Emu, r: &mut Renderer, v: &mut ViewState, pal: &Palette, 
             }
         });
     }
+
+    r.anchor_cell = anchor;
 
     // Cursor.
     let cur = content.cursor;

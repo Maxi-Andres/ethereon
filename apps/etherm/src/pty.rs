@@ -311,6 +311,8 @@ pub fn spawn(shell: &Shell, cwd: Option<&Path>, cols: u16, rows: u16, emu: Arc<M
                 crate::trace::mark("splash-ready");
                 let mut e = emu.lock().unwrap();
                 e.feed(&bytes);
+                // Se armo para el tamaño con que se abrio: si la ventana ya cambio, se arma de nuevo.
+                e.mark_splash(cols as usize, rows as usize);
                 crate::trace::fed(&e.term);
             }
         }

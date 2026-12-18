@@ -315,6 +315,9 @@ pub struct Renderer {
     /// ultimo cuadro (columna, fila, de dos celdas) que ellos miran.
     pub over: crate::splash::overlay::Overlay,
     pub cursor_cell: Option<(usize, usize, bool)>,
+    /// La imagen del splash con `"anchor": true` en el ultimo cuadro: columna y fila de su esquina
+    /// (pueden ser negativas si se fue de la pantalla), columnas y filas.
+    pub anchor_cell: Option<[i32; 4]>,
     /// Sin ventana (`offscreen`): donde queda lo dibujado.
     canvas: Option<ID3D11Texture2D>,
 }
@@ -400,6 +403,7 @@ impl Prepared {
                 ui: self.ui,
                 over: Default::default(),
                 cursor_cell: None,
+                anchor_cell: None,
                 canvas: None,
             };
             r.apply_aa();
@@ -466,6 +470,7 @@ impl Prepared {
             ui,
             over: Default::default(),
             cursor_cell: None,
+                anchor_cell: None,
             canvas: None,
         }
     }
@@ -1037,6 +1042,7 @@ impl Renderer {
         let (x, y) = (c.origin[0] as f32, c.origin[1] as f32);
         let cursor = self.cursor_cell.map(|(col, row, wide)| [x + col as f32 * cell[0], y + row as f32 * cell[1], cell[0] * if wide { 2.0 } else { 1.0 }, cell[1]]);
         self.over.place([x, y, x + c.grid[0] as f32 * cell[0], y + c.grid[1] as f32 * cell[1]], cell, scale, cursor);
+        self.over.anchor = self.anchor_cell.map(|[col, row, w, h]| [x + col as f32 * cell[0], y + row as f32 * cell[1], w as f32 * cell[0], h as f32 * cell[1]]).unwrap_or([0.0; 4]);
     }
 
     /// Sin ventana: el tamaño de lo que se dibuja.

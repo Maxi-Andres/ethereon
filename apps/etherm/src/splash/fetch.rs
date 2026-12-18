@@ -1180,6 +1180,32 @@ pub fn compose(w: &Want, preset: cs::Preset, peek: Option<&mut super::Peek>, art
     render(&plan, &ctx, w.cols, w.rows, art)
 }
 
+/// Lo necesario para armar el splash otra vez con otro tamaño: la ventana cambio antes de usar la
+/// pestaña (`Session::resize`).
+pub struct Redo {
+    want: Want,
+    preset: cs::Preset,
+}
+
+impl Redo {
+    pub fn bytes(&self, cols: u16, rows: u16) -> Option<Vec<u8>> {
+        let w = Want { cols, rows, ..self.want.clone() };
+        compose(&w, self.preset, None, &mut media_live)
+    }
+}
+
+/// Como `start`, para volver a armarlo despues. None: la pestaña no lleva splash.
+pub fn redo(cfg: &Config, look: &Look, shell: &crate::pty::Shell, cwd: Option<&Path>) -> Option<Redo> {
+    if cfg.startup.splash == crate::config::sections::window::Splash::Off || !wants(cfg, shell) {
+        return None;
+    }
+    let preset = chosen(cfg);
+    if preset == cs::Preset::Off {
+        return None;
+    }
+    Some(Redo { want: Want::new(cfg, look, shell, cwd, 0, 0)?, preset })
+}
+
 /// Arma el splash en otro hilo mientras se crea la ventana (o la pestaña).
 pub fn start(cfg: &Config, look: &Look, shell: &crate::pty::Shell, cwd: Option<&Path>, cols: u16, rows: u16) -> super::Pending {
     if cfg.startup.splash == crate::config::sections::window::Splash::Off || !wants(cfg, shell) {

@@ -301,8 +301,13 @@ impl Mark {
 /// dibuja).
 pub fn is_mark_char(c: char) -> bool {
     let c = c as u32;
-    (MARK_BASE..=MARK_FRESH as u32).contains(&c) || (STAMP_BASE..STAMP_BASE + STAMPS).contains(&c)
+    (MARK_BASE..=MARK_FRESH as u32).contains(&c) || (STAMP_BASE..STAMP_BASE + STAMPS).contains(&c) || c == SPLASH_END as u32
 }
+
+/// La ultima fila del splash: un caracter de ancho cero en su primera celda, que se mueve con la
+/// grilla como las marcas de prompt. Con el se sabe que filas son del splash para armarlo de nuevo
+/// cuando cambia el tamaño (`Session::resize`).
+const SPLASH_END: char = '\u{10FFF8}';
 
 /// El numero de duracion de la celda (si su comando termino con `C` y `D`).
 pub fn cell_stamp(cell: &Cell) -> Option<u16> {
@@ -395,6 +400,10 @@ pub struct Emu {
     /// Paquete D (`shell::reapply`): PowerShell espera un comando (llego OSC 133;B y despues ni A, C
     /// ni D; `App::write` lo baja al mandar Enter).
     pub at_prompt: bool,
+    /// Se mando un Enter: la pestaña ya se uso y el splash queda como esta.
+    pub used: bool,
+    /// Para que tamaño (columnas, filas) esta armado el splash que hay en la grilla. None: no hay.
+    pub splash_size: Option<(usize, usize)>,
 }
 
 /// Tamano de la grilla para `Term::new` y `resize`.
@@ -443,7 +452,62 @@ impl Emu {
             seen_at: 0,
             fired: Vec::new(),
             at_prompt: false,
+            used: false,
+            splash_size: None,
         }
+    }
+
+    // --- El splash ---
+
+    /// Despues de los bytes del splash (pty.rs), armado para `cols` x `rows`: marca su ultima fila, la
+    /// de arriba del cursor.
+    pub fn mark_splash(&mut self, cols: usize, rows: usize) {
+        let line = self.term.grid().cursor.point.line.0;
+        if line < 1 {
+            return;
+        }
+        self.term.grid_mut()[Line(line - 1)][Column(0)].push_zerowidth(SPLASH_END);
+        self.splash_size = Some((cols, rows));
+    }
+
+    /// La fila de la marca del splash (puede estar en el historial: negativa). None: ya no esta.
+    pub fn splash_end(&self) -> Option<i32> {
+        let g = self.term.grid();
+        (g.topmost_line().0..=g.bottommost_line().0).find(|&l| g[Line(l)][Column(0)].zerowidth().is_some_and(|z| z.contains(&SPLASH_END)))
+    }
+
+    /// Borra el splash (de arriba hasta la marca, que queda) y suelta sus imagenes vivas: en blanco,
+    /// sus filas se acomodan al nuevo ancho igual que las de ConPTY, que nunca lo tuvo.
+    pub fn clear_splash(&mut self, end: i32) {
+        let cols = self.term.columns();
+        let g = self.term.grid_mut();
+        for l in g.topmost_line().0..=end {
+            for c in 0..cols {
+                g[Line(l)][Column(c)] = Cell::default();
+            }
+        }
+        g[Line(end)][Column(0)].push_zerowidth(SPLASH_END);
+        self.images.live.clear();
+        self.marks.0 = MARKS_STALE;
+    }
+
+    /// El splash de nuevo, en las filas de la pantalla hasta la marca (`end`, de 1 en adelante): con
+    /// la region de desplazamiento y el modo origen no se sale de ahi, y el cursor vuelve a donde
+    /// estaba (al prompt).
+    pub fn put_splash(&mut self, end: i32, bytes: &[u8], size: (usize, usize)) {
+        if end < 1 {
+            return;
+        }
+        self.clear_splash(end);
+        let mut b = format!("\x1b7\x1b[1;{}r\x1b[?6h", end + 1).into_bytes();
+        b.extend_from_slice(bytes);
+        b.extend_from_slice(b"\x1b[?6l\x1b[r\x1b8");
+        self.feed(&b);
+        let cell = &mut self.term.grid_mut()[Line(end)][Column(0)];
+        if !cell.zerowidth().is_some_and(|z| z.contains(&SPLASH_END)) {
+            cell.push_zerowidth(SPLASH_END);
+        }
+        self.splash_size = Some(size);
     }
 
     /// Paquete B: el cursor al que vuelve DECSCUSR 0 y el que se ve si la aplicacion no pidio otro
@@ -1075,6 +1139,29 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let shared = Arc::new(Shared::new(crate::config::load().1.palette));
         (Emu::new(80, 24, Listener { tx, shared }), rx)
+    }
+
+    /// El splash marca su ultima fila; se borra (y la marca queda) y se vuelve a poner en esas filas
+    /// sin mover el cursor del prompt ni salirse de ahi.
+    #[test]
+    fn the_splash_is_redrawn_above_the_prompt() {
+        let (mut e, _rx) = emu();
+        e.feed(b"\x1b[2;3Hold splash\x1b[6;1H");
+        e.mark_splash(80, 24);
+        e.feed(b"PS C:\\> ");
+        assert_eq!(e.splash_end(), Some(4));
+        e.clear_splash(4);
+        assert_eq!(text(&e, 1), "");
+        assert_eq!(e.splash_end(), Some(4));
+        // Una linea de mas abajo de la region queda en la ultima fila de la region, no en el prompt.
+        e.put_splash(4, b"\x1b[2;5Hnew\x1b[9;1Hlow", (60, 20));
+        assert_eq!(text(&e, 1), "    new");
+        assert_eq!(text(&e, 4), "low");
+        assert_eq!(text(&e, 5), "PS C:\\>");
+        assert_eq!(e.term.grid().cursor.point, Point::new(Line(5), Column(8)));
+        assert_eq!((e.splash_end(), e.splash_size), (Some(4), Some((60, 20))));
+        // La marca no se dibuja ni se copia.
+        assert!(is_mark_char(SPLASH_END));
     }
 
     fn text(e: &Emu, line: i32) -> String {

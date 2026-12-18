@@ -676,7 +676,10 @@ fn open(id: u64, shell: Option<String>, cwd: Option<String>, rect: Rect, visible
     // La sesion avisa al host (por id), no a la ventana del panel: ver el comentario de arriba.
     let session = Session::spawn(id as usize, shell.clone(), dir.as_deref(), cols, rows, style.palette.clone(), v, Target::new(host), crate::WM_WAKE, crate::WM_EXIT, pre);
     let session = match session {
-        Ok(s) => s,
+        Ok(mut s) => {
+            s.splash = splash_on.then(|| crate::splash::redo(&tab_cfg, &style, &shell, dir.as_deref())).flatten().map(std::sync::Arc::new);
+            s
+        }
         Err(e) => {
             unsafe {
                 let _ = DestroyWindow(hwnd);

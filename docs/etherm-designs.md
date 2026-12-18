@@ -26,6 +26,8 @@ turn to dust, the clock and the machine's data, and a cat.
 [`apps/etherm/designs/mascot`](../apps/etherm/designs/mascot) is only an overlay: any sheet of sprites, living in
 the terminal ([below](#a-mascot-without-writing-a-shader)).
 [`apps/etherm/designs/music`](../apps/etherm/designs/music) shows what the PC is playing ([Sound](#sound)).
+[`apps/etherm/designs/cosmos`](../apps/etherm/designs/cosmos) is a black hole ray traced on the graphics card in the
+place the splash keeps for it ([Anchor](#a-place-in-the-splash-for-an-overlay)), with a clock and the machine's data.
 
 ## Checking one without opening a window
 
@@ -39,7 +41,8 @@ and the overlay, all with a simulated clock) into PNG files, and says how long e
 0 means it will show. **Always run it before using a design**: a shader that hangs the graphics card takes
 this process down instead of the open tabs.
 
-Use times inside a transition (`hold` to `hold + move`) to see it, and several for an overlay.
+Use times inside a transition (`hold` to `hold + move`) to see it, and several for an overlay. From second 2 it
+types a pretend command after the prompt, one letter every 0.14 s, for overlays that watch the keyboard.
 
 ## `design.json`
 
@@ -82,6 +85,9 @@ instead of the splash.
 | `info` | fastfetch-like lines: `modules` (names or `{ "type", "key", "format" }`), `style` (the keys of `[splash.info]`) |
 | `image` | See below |
 
+The splash is drawn for the size of the tab when it opens. If the window changes size before the tab is used (no
+Enter yet), it is drawn again for the new size, in the rows above the prompt.
+
 **Data in texts**: `{cpu.name}`, `{time.hour}:{time.minute}`, `{memory.percent}`... the modules and fields
 of `[[splash.module]]` (README, "The info"), plus `{athanor.*}` (`room`, `folder`, `exits`, `moon`, `sun`,
 `light`, `course`, `sigil`, `memory`, `load`, `disk`, `awake`). `{#color}` changes the color, `{#bold}` and
@@ -103,6 +109,7 @@ battery, no git branch) is left out and the rest moves up. Texts are written onc
 | `fps`, `passes`, `state` | Shader only |
 | `style`, `effects` | The keys of `[splash.media]` (render, dither, colors...) and the names of `[[splash.effect]]` |
 | `still`, `speed` | |
+| `anchor` | `true`: overlays see where this image is (`Anchor`). Without `image` or `shader` it draws nothing |
 
 While an image holds, nothing runs. A transition costs a few milliseconds per frame, only while it is seen.
 
@@ -161,6 +168,7 @@ float4 overlay(float2 px) {          // every pixel of the window, premultiplied
 | `KeyTime`, `Focus` | Seconds since the last key; 1 with the focus |
 | `Mouse` | x, y, seconds since it moved, 1 while pressed |
 | `Shell` | 1 while a command runs, seconds since it started or ended, last exit code, how many have ended (needs a prompt that tells the terminal, like oh-my-posh with `"shell_integration": true` in its theme; without it, all 0) |
+| `Anchor` | Where the splash image with `"anchor": true` is (x, y, width, height); width 0 when it is not on screen |
 
 To remember things (where the pet is, what it is doing), add a function that runs once per frame before the
 pixels. It writes `Next[i]`; `overlay` reads the same as `State[i]`:
@@ -170,6 +178,28 @@ pixels. It writes `Next[i]`; `overlay` reads the same as `State[i]`:
     float4 a = Next[0];
     a.x = a.x == 0 ? Grid.x : a.x + 40 * Scale * Delta;   // everything starts at 0
     Next[0] = a;
+}
+```
+
+`update` runs once (`[numthreads(1, 1, 1)]`) unless the overlay says `"groups": [x, y, z]`: that many groups of
+its `numthreads`, and a 0 means enough for the window at 8 pixels each. With several threads it can do heavy work in
+parallel, one result per thread in `Next`, and `overlay` only reads them.
+
+### A place in the splash for an overlay
+
+An overlay is drawn at the window's size every frame, so it can move and grow; a splash scrolls away with the text.
+To have both, give the splash an empty image that only keeps a place, and draw in it from the overlay:
+
+```json
+"splash": { "layers": [ { "type": "image", "at": [3, 2], "size": [90, 30], "anchor": true } ] },
+"overlay": { "shader": "hole.hlsl" }
+```
+
+```hlsl
+float4 overlay(float2 px) {
+    if (Anchor.z <= 0 || any(px < Anchor.xy) || any(px >= Anchor.xy + Anchor.zw)) return term(px);
+    float2 c = Anchor.xy + Anchor.zw / 2;   // it scrolls up with the splash, and leaves with it
+    return behind(float4(Accent.rgb, length(px - c) < 40 * Scale), px);
 }
 ```
 

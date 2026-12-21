@@ -14,8 +14,8 @@ installer) but is not the main path anymore.
 ## User-facing result
 
 - New tab (Ctrl+T): first row "Etherm" opens a tab with the default shell drawn by Etherm.
-- Settings → Etherm: "Local terminals open in: Ethereon / Etherm". With Etherm, every local shell tab
-  (pwsh, PowerShell, cmd, Git Bash, WSL) is an Etherm pane. Default: Etherm when installed.
+- Settings → Terminal: "Default terminal", Etherm or any local shell in Ethereon's terminal. Automatic:
+  Etherm when installed. (Since v3.16.0; before, Settings → Etherm → "Local terminals open in".)
 - An Etherm pane behaves like a TermPane: tab title from the folder (cwd), close on exit, tiles,
   workspaces, focus with the mouse or Ethereon's keys, session restored after an update.
 - Ethereon's menus, Quick open, dialogs, toasts and drawers appear **over** the terminal (no airspace
@@ -158,8 +158,8 @@ orphan, which gets a new pane window).
 
 **What works.** Local shell tabs can be Etherm panes (`engine: "etherm"` on the tab, kept in the
 saved session; a restored session drops the pane id and opens a fresh pane at the saved cwd).
-Settings → Etherm has only "Local terminals open in: Ethereon / Etherm" (`prefs.term.localEngine`;
-empty = Etherm when installed) plus the path, or "Not installed". New tab's first row "Etherm",
+The default terminal is `prefs.term.defaultShell` (empty = Etherm when installed); Settings → Etherm
+has only the button to Etherm's own settings and the path, or "Not installed". New tab's first row "Etherm",
 Ctrl Shift E and the global hotkey's "Open the folder in: Etherm" open an Etherm **tab**. No path
 opens a separate Etherm window any more: the tray item, the Open button, "Keep Etherm ready"
 (autostart), the tab menu's "Open in Etherm" window, QuickOpen's Ctrl Enter and `etherm_open` /

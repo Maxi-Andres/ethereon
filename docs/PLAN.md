@@ -95,8 +95,8 @@ tab. Design in [etherm-settings.md](etherm-settings.md), what each setting does 
 Phase 5 (December 2026): Etherm inside Ethereon. Design, protocol and gaps in
 [etherm-embed.md](etherm-embed.md).
 
-- Local shell tabs (pwsh, PowerShell, cmd, Git Bash, WSL) are drawn by Etherm when Settings → Etherm →
-  "Local terminals open in" is Etherm (the default when installed); New tab's first row is Etherm.
+- Local shell tabs (pwsh, PowerShell, cmd, Git Bash, WSL) can be drawn by Etherm: its row in New tab,
+  or making it the default terminal in Settings → Terminal (automatic: Etherm when installed).
 - One `etherm --embed` host per Ethereon process, started with Ethereon; each pane is a child window of
   the Ethereon window it lives in. Open → first frame 14 ms; moving a tab to another window keeps the
   shell (`reparent`, 8 ms). Ethereon's overlays cut holes in the panes, its shortcuts are forwarded.

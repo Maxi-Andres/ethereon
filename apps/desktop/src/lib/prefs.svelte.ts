@@ -28,7 +28,7 @@ export type Action =
 
 export const ACTIONS: { id: Action; label: string; def: string }[] = [
   { id: "newTab", label: "New tab (pick a host or local shell)", def: "Ctrl+T" },
-  { id: "newLocal", label: "New local terminal (first shell in the list)", def: "Ctrl+Shift+T" },
+  { id: "newLocal", label: "New local terminal (the default one, see Settings → Terminal)", def: "Ctrl+Shift+T" },
   { id: "openEtherm", label: "New Etherm tab, the native terminal (in the folder of the local tab you're on)", def: "Ctrl+Shift+E" },
   { id: "refresh", label: "Refresh: folders in SFTP, reconnect a tab that lost its connection", def: "Ctrl+R" },
   { id: "closeTab", label: "Close tab", def: "Ctrl+W" },
@@ -105,8 +105,10 @@ const defaults = () => ({
      *  primera shell local (PowerShell 7 si esta). La ventana se crea al abrirla desde la
      *  bandeja y se destruye al cerrarla, asi que pasa cada vez que se abre. */
     shellOnStart: false,
-    /** Quien dibuja las pestañas de shells locales: la terminal de Ethereon (xterm) o Etherm
-     *  (la nativa, como panel adentro de la pestaña). Vacio = Etherm si esta instalada. */
+    /** La terminal predeterminada: "etherm" o el id de una shell local (en la terminal de
+     *  Ethereon). Vacio = automatica (ver pickDefault en state.svelte.ts). */
+    defaultShell: "",
+    /** De antes de `defaultShell`: "ethereon" era no usar Etherm. Solo cuenta con la automatica. */
     localEngine: "" as "" | "ethereon" | "etherm",
   },
   files: {

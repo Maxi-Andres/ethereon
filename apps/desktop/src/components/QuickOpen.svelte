@@ -10,7 +10,7 @@
   import Logo from "./Logo.svelte";
   import { hostIcon } from "../lib/icons";
   import { prefs } from "../lib/prefs.svelte";
-  import { app, hasEtherm, openEtherm, openLocal, openSftp, openTerminal } from "../lib/state.svelte";
+  import { app, hasEtherm, openEtherm, openLocal, openSftp, openTerminal, pickDefault } from "../lib/state.svelte";
   import { fadeQuick, pop } from "../lib/motion";
   import { overlay } from "../lib/overlay";
 
@@ -30,13 +30,20 @@
     | { kind: "local"; shell: LocalShell }
     | { kind: "etherm" }
     | { kind: "host"; host: NonNullable<typeof app.snap>["hosts"][number] };
+  // La predeterminada (Settings → Terminal) va primera: Enter la abre.
+  const def = $derived(pickDefault(shells, etherm));
+  const isDef = (it: Item) => def !== null && (it.kind === "etherm" ? def === "etherm" : it.kind === "local" && it.shell.id === def);
   const list = $derived.by((): Item[] => {
     const q = query.toLowerCase();
     const has = (...xs: string[]) => !q || xs.some((x) => x.toLowerCase().includes(q));
-    return [
-      // Primero Etherm, la terminal nativa, en una pestaña con la shell que elija Etherm.
+    const local: Item[] = [
+      // Etherm, la terminal nativa, en una pestaña con la shell que elija Etherm.
       ...(etherm && has("Etherm", "native terminal", "local") ? [{ kind: "etherm" as const }] : []),
       ...shells.filter((sh) => has(sh.label, sh.id, "local")).map((shell) => ({ kind: "local" as const, shell })),
+    ];
+    return [
+      ...local.filter(isDef),
+      ...local.filter((it) => !isDef(it)),
       ...(app.snap?.hosts ?? [])
         .filter((h) => has(h.name, h.hostname, ...(h.alt_addrs ?? []), h.serial?.port ?? "", h.group ?? "", h.description, ...h.tags))
         .map((host) => ({ kind: "host" as const, host })),
@@ -67,8 +74,7 @@
   function pick(it: Item, files = false) {
     close();
     if (it.kind === "etherm") openEtherm();
-    // Las filas de shells son la terminal de Ethereon; la de Etherm, Etherm (asi se elige aca,
-    // aunque Settings mande las pestañas locales a Etherm).
+    // Las filas de shells son la terminal de Ethereon; la de Etherm, Etherm (asi se elige aca).
     else if (it.kind === "local") openLocal(it.shell.id, undefined, "ethereon");
     else if (files && it.host.transport !== "serial") openSftp(it.host.name);
     else openTerminal(it.host.name);
@@ -106,6 +112,7 @@
           <span class="name">Etherm</span>
           <span class="addr ellipsis">Native terminal, in a tab</span>
           <span class="grow"></span>
+          {#if isDef(it)}<span class="chip">default</span>{/if}
           <span class="chip">this PC</span>
         </button>
       {:else if it.kind === "local"}
@@ -113,6 +120,7 @@
           <span class="icon local"><Logo id={prefs.term.shellIcons[it.shell.id] ?? "terminal"} size={14} /></span>
           <span class="name">{it.shell.label}</span>
           <span class="grow"></span>
+          {#if isDef(it)}<span class="chip">default</span>{/if}
           <span class="chip">this PC</span>
         </button>
       {:else}

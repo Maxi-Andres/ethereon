@@ -15,7 +15,7 @@
     X,
   } from "@lucide/svelte";
   import { api } from "./lib/api";
-  import { app, attempt, localInEtherm, openLocal, start, type View } from "./lib/state.svelte";
+  import { app, attempt, defaultTerminal, openDefault, start, type View } from "./lib/state.svelte";
   import { initEtherm, prestart } from "./lib/etherm.svelte";
   import { prefs } from "./lib/prefs.svelte";
   import { dragApprovals } from "./lib/tiles.svelte";
@@ -60,17 +60,16 @@
     }
   });
 
-  // Con las pestañas locales en Etherm, Etherm arranca con Ethereon (sin ventanas propias): el
+  // Si la terminal predeterminada es Etherm, Etherm arranca con Ethereon (sin ventanas propias): el
   // primer panel tarda ~200 ms mas si Etherm recien arranca (prepara la GPU), despues ~15 ms.
   $effect(() => {
-    void prefs.term.localEngine;
-    localInEtherm().then((yes) => yes && prestart());
+    void prefs.term.defaultShell;
+    defaultTerminal().then((id) => id === "etherm" && prestart());
   });
 
   async function shellOnStart() {
     if (!prefs.term.shellOnStart || app.detached || app.terms.length) return;
-    const [first] = await api.localShells().catch(() => []);
-    if (first && !app.terms.length) openLocal(first.id);
+    await openDefault();
   }
 
   const nav: { id: View; label: string; icon: typeof Server }[] = [

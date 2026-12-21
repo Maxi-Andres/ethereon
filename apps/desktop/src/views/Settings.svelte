@@ -2,7 +2,7 @@
   import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
   import { open, save } from "@tauri-apps/plugin-dialog";
   import { api, errText, type ExportFormat, type OpenIn, type Settings, type SettingsFile } from "../lib/api";
-  import { app, attempt, installUpdate, toast } from "../lib/state.svelte";
+  import { app, attempt, installUpdate, pickDefault, toast } from "../lib/state.svelte";
   import KeyBinds from "../components/KeyBinds.svelte";
   import { comboOf, matches, prefs, prefsExport, prefsImport, pretty } from "../lib/prefs.svelte";
   import Select from "../components/Select.svelte";
@@ -238,7 +238,15 @@
   // solo una pestaña; la de las shells locales, si se elige.
   let etherm = $state<{ path: string } | null>(null);
   api.ethermInfo().then((i) => (etherm = i)).catch(() => {});
-  const localEngine = $derived(prefs.term.localEngine || (etherm ? "etherm" : "ethereon"));
+
+  // La terminal predeterminada. Si la elegida ya no esta instalada, se muestra la automatica.
+  const nameOf = (id: string | null) => (id === "etherm" ? "Etherm" : (shells.find((x) => x.id === id)?.label ?? "none"));
+  const defId = $derived(pickDefault(shells, !!etherm));
+  const defOpts = $derived([
+    { value: "", label: "Automatic", hint: "Etherm if it's installed, otherwise the first shell" },
+    ...(etherm ? [{ value: "etherm", label: "Etherm", hint: "Native terminal" }] : []),
+    ...shells.map((x) => ({ value: x.id, label: x.label })),
+  ]);
 
   // Graba la combinacion: hace falta Ctrl, Alt o Win, y una letra, numero o F1-F12.
   function onHkKey(e: KeyboardEvent) {
@@ -459,6 +467,14 @@
     </Section>
 
     <Section id="terminal" title="Terminal" icon={SquareTerminal} summary="{schemeName} · copy, paste, font, tab names and icons">
+      <div class="field">Default terminal
+        <div class="def">
+          <Select value={defOpts.some((o) => o.value === prefs.term.defaultShell) ? prefs.term.defaultShell : ""} options={defOpts} onchange={(v) => (prefs.term.defaultShell = v)} />
+        </div>
+        <span class="hint">
+          Opens {nameOf(defId)}. It's the first one in New tab and the one {pretty(prefs.binds.newLocal)}, the global hotkey and "Open a local shell when the window opens" use.
+        </span>
+      </div>
       <div class="sub">Colors</div>
       <div class="schemes" role="radiogroup" aria-label="Terminal colors">
         {#each [null, ...SCHEMES] as x (x?.id ?? "")}
@@ -554,30 +570,13 @@
       id="etherm"
       title="Etherm"
       icon={SquareTerminal}
-      summary={etherm ? (localEngine === "etherm" ? "Local terminals open in Etherm" : "Local terminals open in Ethereon") : "Not installed"}
+      summary={etherm ? (defId === "etherm" ? "Native terminal · the default one" : "Native terminal") : "Not installed"}
     >
       {#if etherm}
-        <div class="grid2">
-          <div class="field">Local terminals open in
-            <Seg
-              value={localEngine}
-              options={[
-                { value: "ethereon" as const, label: "Ethereon" },
-                { value: "etherm" as const, label: "Etherm" },
-              ]}
-              onchange={(v) => (prefs.term.localEngine = v)}
-            />
-            <span class="hint">
-              {localEngine === "etherm"
-                ? "Local tabs opened with Ctrl Shift T or the global hotkey are drawn by Etherm, the native terminal. In New tab, the PowerShell, Command Prompt, Git Bash and WSL rows use Ethereon's terminal and the Etherm row opens Etherm."
-                : "PowerShell, Command Prompt, Git Bash and WSL tabs use Ethereon's terminal. New tab still has an Etherm row."}
-            </span>
-          </div>
-          <div class="field">Etherm settings
+        <div class="field">Etherm settings
             <div><button class="btn" onclick={() => attempt(() => api.ethermSettings())}><SlidersHorizontal size={14} />Open Etherm settings</button></div>
-            <span class="hint">Opens in its own window. Changes apply to the Etherm tabs right away. Ctrl , inside an Etherm tab opens them too.</span>
+            <span class="hint">Opens in its own window. Changes apply to the Etherm tabs right away. Ctrl , inside an Etherm tab opens them too. To make Etherm the default terminal: Settings → Terminal.</span>
           </div>
-        </div>
         <div class="faint small ellipsis" title={etherm.path}>{etherm.path}</div>
       {:else}
         <div class="faint small">
@@ -629,7 +628,7 @@
       <div class="faint small">Closing the window keeps Ethereon in the tray. Quit from the tray menu.</div>
       <Switch bind:checked={prefs.term.shellOnStart}>Open a local shell when the window opens</Switch>
       <div class="faint small">
-        If the window opens with no tabs, it opens one with the first shell of New tab (PowerShell 7 if it's installed).
+        If the window opens with no tabs, it opens one with the default terminal (Settings → Terminal).
       </div>
       <div class="hk">
         <div class="grow">
@@ -996,6 +995,9 @@
   .grid2 > input[type="password"],
   .path-btn {
     max-width: 320px;
+  }
+  .def {
+    width: 240px;
   }
   .short {
     width: 170px;

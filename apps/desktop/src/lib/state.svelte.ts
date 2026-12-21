@@ -231,10 +231,7 @@ async function flushOpenHere() {
   const existing = reuse ? app.terms.findIndex((t) => t.local && (!engine || t.engine === engine)) : -1;
   if (existing >= 0) return goToTab(existing + 1);
   if (engine === "etherm") return openEtherm(undefined, cwd);
-  const shells = await api.localShells().catch(() => []);
-  const sh = shells.find((s) => s.id === "pwsh") ?? shells[0];
-  if (!sh) return toast("No local shell found", true);
-  openLocal(sh.id, cwd);
+  if (!(await openDefault(cwd))) toast("No local shell found", true);
 }
 
 /** Etherm (la terminal nativa) se busca una vez por sesion de la interfaz. */
@@ -243,11 +240,26 @@ export function hasEtherm(): Promise<boolean> {
   return (etherm ??= api.ethermInfo().then((i) => !!i, () => false));
 }
 
-/** Si las pestañas de shells locales las dibuja Etherm (Settings → Etherm; sin elegir, si
- *  esta instalada). */
-export async function localInEtherm(): Promise<boolean> {
-  if (prefs.term.localEngine === "ethereon") return false;
-  return hasEtherm();
+/** La terminal predeterminada (Settings → Terminal): "etherm" o el id de una shell. Automatica,
+ *  o si la elegida ya no esta instalada: Etherm si esta, si no la primera shell. */
+export function pickDefault(shells: { id: string }[], etherm: boolean): string | null {
+  const want = prefs.term.defaultShell;
+  if (want === "etherm" ? etherm : shells.some((s) => s.id === want)) return want;
+  if (etherm && prefs.term.localEngine !== "ethereon") return "etherm";
+  return shells[0]?.id ?? null;
+}
+
+export async function defaultTerminal(): Promise<string | null> {
+  const [shells, etherm] = await Promise.all([api.localShells().catch(() => []), hasEtherm()]);
+  return pickDefault(shells, etherm);
+}
+
+/** Abre la terminal predeterminada. Devuelve si habia alguna. */
+export async function openDefault(cwd?: string): Promise<boolean> {
+  const id = await defaultTerminal();
+  if (id === "etherm") await openEtherm(undefined, cwd);
+  else if (id) await openLocal(id, cwd);
+  return !!id;
 }
 
 /** Una pestaña de Etherm con esa shell local (sin shell: la que elija Etherm). */
@@ -258,12 +270,11 @@ export async function openEtherm(shell?: string, cwd?: string) {
 
 /** Abre una shell local. La pestaña se llama como la carpeta, nada mas: el icono ya dice que
  *  es una terminal. Sin carpeta arranca en la del usuario (igual que el backend). Sin
- *  `engine`, la dibuja quien diga Settings. */
+ *  `engine`, en la terminal de Ethereon. */
 export async function openLocal(shell: string, cwd?: string, engine?: "etherm" | "ethereon") {
   const dir = cwd ?? (await homeDir().catch(() => undefined));
   const folder = dir ? dir.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || dir : "This PC";
-  const etherm = engine ? engine === "etherm" : await localInEtherm();
-  openTerminal(folder, shell, dir, etherm ? "etherm" : undefined);
+  openTerminal(folder, shell, dir, engine === "etherm" ? "etherm" : undefined);
 }
 
 export async function refresh() {

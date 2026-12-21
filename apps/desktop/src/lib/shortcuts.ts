@@ -1,16 +1,19 @@
 // Atajos de teclado de la app. Las combinaciones salen de prefs (se cambian en Settings);
 // los de copiar y pegar de la terminal los maneja TermPane.
 import { api } from "./api";
-import { comboOf, matches, prefs } from "./prefs.svelte";
+import { comboOf, matches, prefs, zoomOf } from "./prefs.svelte";
 import { app, closeMember, closeTab, currentTabIndex, goToTab, openEtherm, openLocal, refresh, toast, toggleSidebar } from "./state.svelte";
 import { cssVar } from "./themes";
 import { keyOfChord } from "./chords";
 import { closeLeaf, drop, geometry, leaves, moveLeaf, moveToEdge, swapLeaves, type Rect, type Side } from "./tiles.svelte";
 
+/** Lo mas chica que puede quedar la letra de la terminal (px). */
+const MIN_FONT = 8;
+
 function zoom(d: number) {
   const base = parseInt(cssVar("--term-font-size")) || 13;
   const now = prefs.term.fontSize || base;
-  const next = d === 0 ? 0 : Math.min(28, Math.max(9, now + d));
+  const next = d === 0 ? 0 : Math.min(28, Math.max(MIN_FONT, now + d));
   prefs.term.fontSize = next;
   toast(`Terminal text: ${next || base} px`);
 }
@@ -319,9 +322,7 @@ function onKey(e: KeyboardEvent) {
     goToTab(0);
     app.pendingNew = app.view === "keychain" ? "credential" : "host";
     if (app.view !== "keychain") app.view = "hosts";
-  } else if (matches(e, "zoomIn") && app.view === "terminal") zoom(1);
-  else if (matches(e, "zoomOut") && app.view === "terminal") zoom(-1);
-  else if (matches(e, "zoomReset") && app.view === "terminal") zoom(0);
+  } else if (app.view === "terminal" && zoomOf(e) !== null) zoom(zoomOf(e)!);
   else if (matches(e, "closeTabAnywhere") || (matches(e, "closeTab") && !(term && prefs.term.ctrlWToShell))) {
     if (app.view === "terminal" && app.activeTerm) {
       // En una pestaña de grupo se cierra la terminal elegida, no todo el grupo.

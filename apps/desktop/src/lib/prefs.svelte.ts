@@ -207,6 +207,25 @@ export function matches(e: KeyboardEvent, a: Action): boolean {
   return !!b && comboOf(e) === b;
 }
 
+/** Agrandar (1), achicar (-1) o volver (0) la letra; null si no es ninguna. Las combinaciones
+ *  van por la posicion de la tecla en un teclado ingles, y en uno en español `+` y `-` estan en
+ *  otro lado (Ctrl + se leia "Ctrl+]" y Ctrl -, "Ctrl+/"). Con los atajos de fabrica cuentan
+ *  tambien el signo que escribe la tecla y el teclado numerico, salvo que otra accion use esa
+ *  combinacion. */
+export function zoomOf(e: KeyboardEvent): 1 | -1 | 0 | null {
+  if (matches(e, "zoomIn")) return 1;
+  if (matches(e, "zoomOut")) return -1;
+  if (matches(e, "zoomReset")) return 0;
+  if (!e.ctrlKey || e.altKey || e.metaKey) return null;
+  const combo = comboOf(e);
+  if (ACTIONS.some((a) => prefs.binds[a.id] === combo)) return null;
+  const stock = (a: Action) => prefs.binds[a] === ACTIONS.find((x) => x.id === a)!.def;
+  if (e.key === "+" && stock("zoomIn")) return 1;
+  if (e.key === "-" && stock("zoomOut")) return -1;
+  if (e.code === "Numpad0" && e.key === "0" && stock("zoomReset")) return 0;
+  return null;
+}
+
 const ARROWS: Record<string, string> = { ArrowRight: "→", ArrowLeft: "←", ArrowUp: "↑", ArrowDown: "↓" };
 
 /** Para mostrar: "Ctrl Shift T", "Shift →". */

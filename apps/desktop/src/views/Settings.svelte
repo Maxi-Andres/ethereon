@@ -502,7 +502,7 @@
               bind:value={prefs.term.fontSize}
               options={[
                 { value: 0, label: "Theme default" },
-                ...[12, 13, 14, 15, 16, 18, 20].map((n) => ({ value: n, label: `${n} px` })),
+                ...[8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20].map((n) => ({ value: n, label: `${n} px` })),
               ]}
             />
           </div>

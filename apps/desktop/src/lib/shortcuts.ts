@@ -7,15 +7,20 @@ import { cssVar } from "./themes";
 import { keyOfChord } from "./chords";
 import { closeLeaf, drop, geometry, leaves, moveLeaf, moveToEdge, swapLeaves, type Rect, type Side } from "./tiles.svelte";
 
-/** Lo mas chica que puede quedar la letra de la terminal (px). */
+/** Lo mas chica y lo mas grande que puede quedar la letra de la terminal (px). */
 const MIN_FONT = 8;
+const MAX_FONT = 28;
 
 function zoom(d: number) {
   const base = parseInt(cssVar("--term-font-size")) || 13;
   const now = prefs.term.fontSize || base;
-  const next = d === 0 ? 0 : Math.min(28, Math.max(MIN_FONT, now + d));
+  const next = d === 0 ? 0 : Math.min(MAX_FONT, Math.max(MIN_FONT, now + d));
+  // En el tope no hay nada que cambiar ni que avisar: ya lo dijo el ultimo aviso.
+  if (d !== 0 && next === now) return;
   prefs.term.fontSize = next;
-  toast(`Terminal text: ${next || base} px`);
+  const end = d === 0 ? "" : next === MIN_FONT ? " (smallest)" : next === MAX_FONT ? " (biggest)" : "";
+  // Un solo aviso que va cambiando, no uno por cada toque.
+  toast(`Terminal text: ${next || base} px${end}`, false, "zoom");
 }
 
 async function newLocal() {

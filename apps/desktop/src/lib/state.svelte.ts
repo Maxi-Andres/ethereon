@@ -176,7 +176,23 @@ export const app = $state({
 });
 
 let toastId = 0;
-export function toast(text: string, bad = false) {
+/** El aviso a la vista de cada `tag`: uno nuevo con el mismo cambia su texto, en el lugar. */
+const tagged = new Map<string, { id: number; timer: ReturnType<typeof setTimeout> }>();
+export function toast(text: string, bad = false, tag?: string) {
+  if (tag) {
+    const old = tagged.get(tag);
+    clearTimeout(old?.timer);
+    const shown = old && app.toasts.find((t) => t.id === old.id);
+    const id = shown ? shown.id : ++toastId;
+    if (shown) Object.assign(shown, { text, bad });
+    else app.toasts.push({ id, text, bad });
+    const timer = setTimeout(() => {
+      tagged.delete(tag);
+      app.toasts = app.toasts.filter((t) => t.id !== id);
+    }, bad ? 6000 : 3000);
+    tagged.set(tag, { id, timer });
+    return;
+  }
   // El mismo aviso otra vez (por ejemplo, apretar Guardar varias veces) no se apila: el que
   // esta se queda un rato mas.
   const same = app.toasts.find((t) => t.text === text && t.bad === bad);

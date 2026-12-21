@@ -23,6 +23,7 @@
   import { Highlighter, profileFor, tones } from "../lib/highlight";
   import { fixDefaultBackgrounds } from "../lib/xtermfix";
   import { Suggester } from "../lib/suggest";
+  import { watchLatex } from "../lib/latex";
 
   // `bare`: dentro de un mosaico, sin margen ni tarjeta propia (el marco lo pone TilePane).
   // `shown`: la pestaña se ve (en un mosaico se ven todos los paneles, aunque solo uno tenga
@@ -566,6 +567,8 @@
       },
     );
     t.parser.registerOscHandler(52, onOsc52);
+    // Formulas LaTeX: marcadas, y dibujadas al pasar el mouse.
+    watchLatex(t);
     // Sugerencias en gris mientras se escribe (ver lib/suggest.ts). Despues de watchCwd: los
     // dos escuchan el aviso del prompt y el de la carpeta.
     live.sug = new Suggester(t, {

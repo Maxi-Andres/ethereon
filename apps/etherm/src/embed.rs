@@ -21,24 +21,27 @@
 //! misma historia) o `close`.
 //!
 //! Nunca se trae nada al frente: el foco del teclado solo con `SetFocus`, cuando Ethereon lo pide
-//! (`focus`) o con un clic en el panel.
+//! (`focus`) o con un clic en el panel, y solo si la ventana de Ethereon es la activa. Un `focus`
+//! para un panel oculto (Ethereon lo pide en cuanto cambia de pestaña, el panel se muestra un par de
+//! cuadros despues) se cumple al mostrarlo: darle el foco oculto mandaria lo que se escribe a una
+//! terminal que no se ve (ver `focus_plan`).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering};
 use std::sync::{mpsc, Mutex};
 use std::time::Instant;
 
 use serde::{Deserialize, Deserializer, Serialize};
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WAIT_OBJECT_0, WPARAM};
+use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WAIT_FAILED, WAIT_OBJECT_0, WPARAM};
 use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, HRGN, RGN_DIFF};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{CreateWaitableTimerExW, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE, TIMER_ALL_ACCESS};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, GetKeyState, SetFocus, VK_DOWN, VK_LEFT, VK_LWIN, VK_RIGHT, VK_RWIN, VK_UP};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, GetFocus, GetKeyState, SetFocus, VK_DOWN, VK_LEFT, VK_LWIN, VK_RIGHT, VK_RWIN, VK_UP};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::chrome::{Chrome, Geom};
@@ -90,7 +93,8 @@ fn yes() -> bool {
 pub enum Op {
     /// Panel nuevo. `shell`: el id de la shell local de Ethereon (powershell, cmd, wsl, gitbash;
     /// pwsh o null = el perfil por defecto de Etherm) o un perfil de Etherm. `parent`: la ventana
-    /// de Ethereon donde va (por defecto, la de `--embed`).
+    /// de Ethereon donde va (por defecto, la de `--embed`). `settings`: el panel es solo para
+    /// configurar, como `etherm --settings` (settings abierto con la muestra; cerrarlo avisa `exit`).
     Open {
         id: u64,
         #[serde(default)]
@@ -104,6 +108,8 @@ pub enum Op {
         focus: bool,
         #[serde(default)]
         parent: Option<u64>,
+        #[serde(default)]
+        settings: bool,
         /// Variables de entorno de mas para la shell (Ethereon pasa `ETHEREON_TERMINAL`).
         #[serde(default)]
         env: std::collections::BTreeMap<String, String>,
@@ -159,6 +165,14 @@ pub enum Op {
         #[serde(default)]
         colors: Option<Colors>,
     },
+    /// Ethereon se va a actualizar: las shells siguen y la version nueva se conecta a los tubos
+    /// `<pipe>.ops` / `<pipe>.ev` (solo si su exe es `owner`). Ver detach.rs.
+    Detach {
+        pipe: String,
+        owner: String,
+    },
+    /// La actualizacion no se hizo: se vuelve a hablar solo por stdin.
+    Attach,
     Quit,
 }
 
@@ -260,6 +274,29 @@ pub enum Ev {
         id: Option<u64>,
         message: String,
     },
+    /// Contesta `detach`: los tubos ya existen. `pid`: el de este host, para que la version nueva
+    /// sepa que se conecta a el y no a otro que haya tomado el nombre.
+    Detached {
+        pipe: String,
+        pid: u32,
+    },
+    /// A la Ethereon que se conecto por los tubos: los paneles que siguen (despues de `hello`).
+    Panes {
+        panes: Vec<Alive>,
+    },
+}
+
+/// Un panel que sobrevivio a la actualizacion de Ethereon.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Alive {
+    pub id: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// La shell ya termino (con este codigo) mientras no habia Ethereon.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exited: Option<i64>,
 }
 
 /// Una linea de stdin: la orden o el error (con el id del panel, si se pudo leer).
@@ -389,22 +426,33 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 static HOST_HWND: AtomicIsize = AtomicIsize::new(0);
 static OUT: Mutex<Option<mpsc::Sender<String>>> = Mutex::new(None);
 static QUEUE: Mutex<VecDeque<Result<Op, (Option<u64>, String)>>> = Mutex::new(VecDeque::new());
+/// Por donde se habla ahora: 1 = stdin/stdout, despues uno mas por cada Ethereon que se conecto por
+/// los tubos. Lo que avisa un lector o escritor viejo (fin de stdin de la Ethereon que se fue) no
+/// cierra el host.
+static IO_GEN: AtomicUsize = AtomicUsize::new(0);
+/// Despues de `detach` y hasta que se conecta la Ethereon nueva (o `attach`): perder a Ethereon no
+/// cierra el host.
+static DETACHED: AtomicBool = AtomicBool::new(false);
 
 /// Llegaron ordenes a `QUEUE`.
 const WM_OPS: u32 = WM_APP + 40;
-/// Ethereon ya no lee (stdout se cerro): el host termina.
+/// Ethereon ya no lee (se cerro por donde salen los eventos): el host termina. wParam: `IO_GEN`.
 const WM_GONE: u32 = WM_APP + 41;
+/// Se conecto la Ethereon nueva por los tubos (detach.rs).
+const WM_ADOPTED: u32 = WM_APP + 42;
+/// Paso `detach::WAIT` sin que nadie se conectara.
+const TIMER_ADOPT: usize = 1;
 
 /// Etherm corre como host de paneles.
 pub fn active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
 
-fn post_host(msg: u32) {
+fn post_host(msg: u32, wp: usize) {
     let h = HOST_HWND.load(Ordering::Acquire);
     if h != 0 {
         unsafe {
-            let _ = PostMessageW(Some(HWND(h as *mut _)), msg, WPARAM(0), LPARAM(0));
+            let _ = PostMessageW(Some(HWND(h as *mut _)), msg, WPARAM(wp), LPARAM(0));
         }
     }
 }
@@ -424,28 +472,34 @@ fn error(id: Option<u64>, message: impl Into<String>) {
     emit(Ev::Error { id, message });
 }
 
-fn start_io() {
+/// Los eventos van a `out` desde ahora (el escritor anterior termina al quedarse sin emisor).
+fn start_writer(gen: usize, mut out: impl Write + Send + 'static) {
     let (tx, rx) = mpsc::channel::<String>();
     *OUT.lock().unwrap() = Some(tx);
     let _ = std::thread::Builder::new().name("embed-out".into()).spawn(move || {
-        let mut out = std::io::stdout().lock();
         for l in rx {
             if out.write_all(l.as_bytes()).and_then(|_| out.write_all(b"\n")).and_then(|_| out.flush()).is_err() {
-                post_host(WM_GONE);
+                post_host(WM_GONE, gen);
                 break;
             }
         }
     });
-    let _ = std::thread::Builder::new().name("embed-in".into()).spawn(|| {
-        let mut input = std::io::stdin().lock();
+}
+
+/// Lee ordenes de `input` hasta el final, que es "quit" si sigue siendo por donde se habla y no se
+/// pidio `detach`.
+fn start_reader(gen: usize, mut input: impl BufRead + Send + 'static) {
+    let _ = std::thread::Builder::new().name("embed-in".into()).spawn(move || {
         let mut buf = Vec::new();
         loop {
             buf.clear();
             match input.read_until(b'\n', &mut buf) {
-                // Fin de stdin (Ethereon cerro o murio) = quit.
+                // Fin (Ethereon cerro o murio) = quit.
                 Ok(0) | Err(_) => {
-                    QUEUE.lock().unwrap().push_back(Ok(Op::Quit));
-                    post_host(WM_OPS);
+                    if IO_GEN.load(Ordering::SeqCst) == gen && !DETACHED.load(Ordering::SeqCst) {
+                        QUEUE.lock().unwrap().push_back(Ok(Op::Quit));
+                        post_host(WM_OPS, 0);
+                    }
                     return;
                 }
                 Ok(_) => {
@@ -455,11 +509,75 @@ fn start_io() {
                         continue;
                     }
                     QUEUE.lock().unwrap().push_back(parse(l));
-                    post_host(WM_OPS);
+                    post_host(WM_OPS, 0);
                 }
             }
         }
     });
+}
+
+fn start_io() {
+    let gen = IO_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    start_writer(gen, std::io::stdout());
+    start_reader(gen, std::io::BufReader::new(std::io::stdin()));
+}
+
+/// `detach`: crea los tubos y espera en otro hilo a la Ethereon nueva.
+fn detach(pipe: String, owner: String) -> Result<(), String> {
+    let l = crate::detach::create(&pipe, std::path::Path::new(&owner))?;
+    DETACHED.store(true, Ordering::SeqCst);
+    unsafe {
+        let _ = SetTimer(Some(HWND(HOST_HWND.load(Ordering::Acquire) as *mut _)), TIMER_ADOPT, crate::detach::WAIT.as_millis() as u32, None);
+    }
+    std::thread::Builder::new()
+        .name("embed-adopt".into())
+        .spawn(move || match l.wait() {
+            // Una conexion cuenta solo si todavia se esperaba (no llego `attach` ni se cerro).
+            Ok((ops, ev)) if DETACHED.load(Ordering::SeqCst) => {
+                let gen = IO_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+                DETACHED.store(false, Ordering::SeqCst);
+                start_writer(gen, ev);
+                start_reader(gen, std::io::BufReader::new(ops));
+                post_host(WM_ADOPTED, gen);
+            }
+            Ok(_) => {}
+            Err(e) => eprintln!("embed: detach: {e}"),
+        })
+        .map_err(|e| e.to_string())?;
+    emit(Ev::Detached { pipe, pid: std::process::id() });
+    Ok(())
+}
+
+/// Lo que se le cuenta a la Ethereon nueva: `hello` y los paneles que siguen.
+fn adopted() {
+    unsafe {
+        let _ = KillTimer(Some(HWND(HOST_HWND.load(Ordering::Acquire) as *mut _)), TIMER_ADOPT);
+    }
+    let apps: Vec<(u64, Rc<RefCell<App>>)> = with_host(|h| h.panes.iter().map(|(id, r)| (*id, r.app.clone())).collect()).unwrap_or_default();
+    let mut panes: Vec<Alive> = apps
+        .into_iter()
+        .map(|(id, app)| match app.try_borrow() {
+            Ok(a) => {
+                let e = a.embed.as_ref();
+                Alive { id, cwd: e.and_then(|e| e.cwd.clone()), title: e.and_then(|e| e.title.clone()), exited: a.tabs.first().and_then(|t| t.exited).map(|c| c as i32 as i64) }
+            }
+            Err(_) => Alive { id, cwd: None, title: None, exited: None },
+        })
+        .collect();
+    let pids: Vec<(u64, u32)> = with_host(|h| h.panes.iter().map(|(id, r)| (*id, r.app.clone())).collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(id, app)| Some((id, app.try_borrow().ok()?.tabs.first().filter(|t| t.exited.is_none())?.pty.pid()?)))
+        .collect();
+    panes.sort_by_key(|p| p.id);
+    // Sus paneles siguen con el codigo de esta version aunque se haya instalado otra (events.rs).
+    crate::events::note(&format!("embed host adopted by a new Ethereon, {} pane(s)", panes.len()));
+    emit(Ev::Hello { version: env!("CARGO_PKG_VERSION").to_string() });
+    emit(Ev::Panes { panes });
+    // La version nueva no vio arrancar estas shells: sin su proceso no sabria que corre adentro.
+    for (id, pid) in pids {
+        emit(Ev::Shell { id, pid });
+    }
 }
 
 // --- Paneles ---
@@ -474,12 +592,19 @@ pub struct Pane {
     pub stale: bool,
     /// Su ventana se destruyo con la de Ethereon: espera `reparent` o `close`.
     pub orphan: bool,
-    /// El proximo WM_SETFOCUS lo pidio Ethereon (`focus`): no se le avisa.
-    pub quiet_focus: bool,
     /// La ultima carpeta avisada (`cwd`) y el ultimo titulo (`title`).
     pub cwd: Option<String>,
     pub title: Option<String>,
+    /// Ya se mostro alguna vez.
+    pub shown: bool,
+    /// Ethereon pidio mostrarlo por primera vez y espera (desde entonces) a que el overlay del diseño
+    /// y el cover esten, para que el primer cuadro que se ve ya los tenga (`App::embed_reveal`).
+    pub reveal_at: Option<Instant>,
 }
+
+/// Lo mas que un panel nuevo espera su overlay y su cover antes de mostrarse igual (lo que llegue
+/// despues aparece de a poco). Mientras, se ve el fondo de la pestaña de Ethereon.
+const REVEAL_WAIT: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// Lo que el host recuerda de cada panel.
 struct Rec {
@@ -540,14 +665,31 @@ fn base_ready() -> Result<(), String> {
         let b = p.join().map_err(|_| "Could not start Direct3D.".to_string())??;
         with_host(|h| h.base = Some(b));
     }
-    if with_host(|h| h.base.is_some()) == Some(true) {
-        Ok(())
-    } else {
-        Err("Could not start Direct3D.".into())
-    }
+    // Sin dispositivo (se perdio y no se pudo rehacer): `open` prueba de nuevo.
+    Ok(())
 }
 
-/// Mismo mapeo que `shell_args` de Ethereon (apps/desktop/src-tauri/src/etherm.rs).
+/// El dispositivo de los paneles, uno nuevo si no hay o si el que habia se perdio.
+fn base_alive<'a>(h: &'a mut Host, style: &config::Style, dpi: u32, cfg: &config::Config) -> windows::core::Result<&'a mut render::Prepared> {
+    if h.base.as_ref().is_none_or(|b| b.lost()) {
+        h.base = None;
+        h.base = Some(Renderer::prepare(style, dpi, gpu_kind(cfg))?);
+    }
+    h.base.as_mut().ok_or_else(windows::core::Error::empty)
+}
+
+fn gpu_kind(cfg: &config::Config) -> render::Kind {
+    use config::sections::window::Gpu;
+    if cfg.startup.gpu == Gpu::Warp { render::Kind::Warp } else { render::Kind::Gpu }
+}
+
+/// El panel de `hwnd` perdio la placa de video: el primero que se da cuenta rehace el dispositivo de
+/// todos, los demas toman ese cuando les toca dibujar.
+pub(crate) fn renew(r: &mut Renderer, hwnd: HWND, style: &config::Style, dpi: u32, cfg: &config::Config) -> windows::core::Result<()> {
+    with_host(|h| r.renew(base_alive(h, style, dpi, cfg)?, hwnd, style, dpi)).unwrap_or_else(|| Err(windows::core::Error::empty()))
+}
+
+/// Mismo mapeo que `shell_args` de Ethereon (apps/ethereon/src-tauri/src/etherm.rs).
 fn shell_args(shell: Option<&str>) -> Vec<String> {
     match shell {
         None | Some("") | Some("pwsh") | Some("default") => vec![],
@@ -587,7 +729,7 @@ fn apply_region(hwnd: HWND, rect: Rect, holes: &[Rect], radius: i32) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn open(id: u64, shell: Option<String>, cwd: Option<String>, rect: Rect, visible: bool, focus: bool, parent: Option<u64>, env: std::collections::BTreeMap<String, String>) -> Result<(), String> {
+fn open(id: u64, shell: Option<String>, cwd: Option<String>, rect: Rect, visible: bool, focus: bool, parent: Option<u64>, settings: bool, env: std::collections::BTreeMap<String, String>) -> Result<(), String> {
     // `[startup] load_time` cuenta desde que Ethereon pidio el panel.
     let asked = std::time::SystemTime::now();
     let t0 = Instant::now();
@@ -633,7 +775,10 @@ fn open(id: u64, shell: Option<String>, cwd: Option<String>, rect: Rect, visible
     }
     let dpi = unsafe { crate::window_dpi(parent) };
     let hwnd = unsafe { pane_window(parent, rect)? };
-    let renderer = with_host(|h| h.base.as_mut().map(|b| b.attach_shared(hwnd, &crate::scaled(&style, 0), dpi))).flatten();
+    let renderer = with_host(|h| {
+        let style = crate::scaled(&style, 0);
+        base_alive(h, &style, dpi, own.as_ref().unwrap_or(&cfg))?.attach_shared(hwnd, &style, dpi)
+    });
     let mut renderer = match renderer {
         Some(Ok(r)) => r,
         other => {
@@ -666,18 +811,18 @@ fn open(id: u64, shell: Option<String>, cwd: Option<String>, rect: Rect, visible
         None => crate::start_dir(&cfg, &shell, None),
     };
     let host = with_host(|h| h.hwnd).unwrap_or_default();
-    // El splash de athanor, como en la primera pestaña de una ventana suelta: el perfil no lo dibuja
+    // El cover de athanor, como en la primera pestaña de una ventana suelta: el perfil no lo dibuja
     // dentro de Etherm (cuenta con que ya lo dibujo Etherm), asi que sin esto no sale nunca.
-    let splash_on = tab_cfg.startup.splash != config::sections::window::Splash::Off;
-    let pre: Option<crate::pty::Pre> = splash_on.then(|| {
-        let sp = crate::splash::start(&tab_cfg, &style, &shell, dir.as_deref(), cols.min(u16::MAX as usize) as u16, rows.min(u16::MAX as usize) as u16);
-        Box::new(move || sp.wait()) as crate::pty::Pre
-    });
+    // El panel de settings no lo tiene (como `etherm --settings`): la grilla muestra la muestra.
+    let cover_on = tab_cfg.startup.cover != config::sections::window::Cover::Off && !settings;
+    // La receta queda en el panel: un clear vuelve a dibujar el cover (`[cover] keep_on_clear`).
+    let recipe = if cover_on { crate::cover::fetch::recipe(&tab_cfg, &style, &shell, dir.as_deref()) } else { None };
+    let pre = recipe.as_ref().map(|r| crate::pty::Pre::new(r, r.start(cols.min(u16::MAX as usize) as u16, rows.min(u16::MAX as usize) as u16)));
     // La sesion avisa al host (por id), no a la ventana del panel: ver el comentario de arriba.
     let session = Session::spawn(id as usize, shell.clone(), dir.as_deref(), cols, rows, style.palette.clone(), v, Target::new(host), crate::WM_WAKE, crate::WM_EXIT, pre);
     let session = match session {
-        Ok(mut s) => {
-            s.splash = splash_on.then(|| crate::splash::redo(&tab_cfg, &style, &shell, dir.as_deref())).flatten().map(std::sync::Arc::new);
+        Ok(s) => {
+            s.emu.lock().unwrap().set_cover_recipe(recipe);
             s
         }
         Err(e) => {
@@ -731,8 +876,11 @@ fn open(id: u64, shell: Option<String>, cwd: Option<String>, rect: Rect, visible
         next_spare: false,
         frame_pending: false,
         live_armed: false,
+        covered: false,
         over_only: false,
         live_at: None,
+        gpu_lost: false,
+        gpu_back: None,
         over_notice: false,
         last_consts: None,
         last_frame: Instant::now(),
@@ -746,8 +894,9 @@ fn open(id: u64, shell: Option<String>, cwd: Option<String>, rect: Rect, visible
         look_profile: None,
         dropdown: false,
         comparing: false,
-        settings_only: false,
-        embed: Some(Pane { id, visible, drawn: false, stale: false, orphan: false, quiet_focus: false, cwd: None, title: None }),
+        settings_only: settings,
+        drag: None,
+        embed: Some(Pane { id, visible, drawn: false, stale: false, orphan: false, cwd: None, title: None, shown: visible, reveal_at: None }),
     };
     let app = Rc::new(RefCell::new(app));
     crate::set_app(hwnd, Some(app.clone()));
@@ -756,6 +905,17 @@ fn open(id: u64, shell: Option<String>, cwd: Option<String>, rect: Rect, visible
         // El aspecto del perfil (si tiene opciones propias) y el primer cuadro.
         a.publish_look(false);
         a.on_size();
+        // El overlay del diseño: si `prewarm` u otro panel ya lo dejaron listo, entra ahora (el
+        // panel todavia esta oculto); si no, se lee en un hilo que avisa al terminar (WM_OVERLAY).
+        a.sync_overlay();
+        // Panel de settings: abierto desde el primer cuadro, con la muestra en la grilla.
+        if settings {
+            a.settings_open(None);
+            if let Some(d) = a.drawer.as_mut() {
+                d.sample = true;
+            }
+            a.render();
+        }
     }
     show(hwnd, visible);
     timers(hwnd);
@@ -779,6 +939,16 @@ fn show(hwnd: HWND, visible: bool) {
             let _ = ShowWindow(hwnd, SW_HIDE);
         }
     }
+    if visible {
+        focus_when_shown(hwnd);
+    }
+}
+
+/// Se cerro settings en un panel de settings (`open.settings`): el panel se oculta y Ethereon cierra
+/// la pestaña (`exit` 0, como una shell que termino bien).
+pub fn settings_done(id: u64, hwnd: HWND) {
+    show(hwnd, false);
+    emit(Ev::Exit { id, code: 0 });
 }
 
 fn timers(hwnd: HWND) {
@@ -788,22 +958,85 @@ fn timers(hwnd: HWND) {
     }
 }
 
+thread_local! {
+    /// El panel al que Ethereon le pidio el foco cuando estaba oculto: lo toma al mostrarse, salvo
+    /// que antes llegue otro `focus`, un `blur` o se oculte o cierre.
+    static WANT_FOCUS: Cell<Option<u64>> = const { Cell::new(None) };
+    /// La ventana del panel cuyo proximo WM_SETFOCUS lo pidio Ethereon: no se le avisa `focus`.
+    /// Por hilo y no en la app del panel: el WM_SETFOCUS puede llegar con la app ocupada (al
+    /// mostrarlo desde `embed_reveal`) y lo atiende despues `sync_focus`.
+    static QUIET_FOCUS: Cell<isize> = const { Cell::new(0) };
+}
+
+/// Lo que se hace con un `focus` de Ethereon.
+#[derive(Debug, PartialEq, Eq)]
+enum FocusPlan {
+    /// Oculto: al mostrarse (`show`).
+    Later,
+    /// La ventana de Ethereon no es la activa: nada. `SetFocus` la activaria (y le sacaria el
+    /// teclado a la app de adelante).
+    Skip,
+    /// Ya lo tiene: nada (y nada que callar: no va a llegar WM_SETFOCUS).
+    Has,
+    /// `SetFocus` ya.
+    Now,
+}
+
+/// `visible`: la ventana del panel se ve; `active`: la ventana de Ethereon es la activa de la cola
+/// de entrada (que el panel comparte, por ser su hija); `has`: el panel ya tiene el foco.
+fn focus_plan(visible: bool, active: bool, has: bool) -> FocusPlan {
+    if !visible {
+        FocusPlan::Later
+    } else if !active {
+        FocusPlan::Skip
+    } else if has {
+        FocusPlan::Has
+    } else {
+        FocusPlan::Now
+    }
+}
+
+/// Si el proximo WM_SETFOCUS de `hwnd` lo pidio Ethereon (y ya no lo sera mas).
+pub fn quiet_focus(hwnd: HWND) -> bool {
+    QUIET_FOCUS.with(|q| q.get() == hwnd.0 as isize && q.replace(0) != 0)
+}
+
 fn give_focus(id: u64, hwnd: HWND) {
-    with_pane(id, |a| {
-        if let Some(e) = a.embed.as_mut() {
-            e.quiet_focus = true;
-        }
-    });
+    let plan = unsafe {
+        let active = GetActiveWindow();
+        focus_plan(IsWindowVisible(hwnd).as_bool(), !active.is_invalid() && active == GetAncestor(hwnd, GA_ROOT), GetFocus() == hwnd)
+    };
+    WANT_FOCUS.with(|w| w.set((plan == FocusPlan::Later).then_some(id)));
+    if crate::test_mode() {
+        eprintln!("embed: focus {id}: {plan:?}");
+    }
+    if plan != FocusPlan::Now {
+        return;
+    }
+    QUIET_FOCUS.with(|q| q.set(hwnd.0 as isize));
     unsafe {
         let _ = SetFocus(Some(hwnd));
         if GetFocus() != hwnd {
-            with_pane(id, |a| {
-                if let Some(e) = a.embed.as_mut() {
-                    e.quiet_focus = false;
-                }
-            });
+            QUIET_FOCUS.with(|q| q.set(0));
         }
     }
+}
+
+/// Un panel se mostro: si Ethereon le habia pedido el foco mientras estaba oculto, ahora.
+fn focus_when_shown(hwnd: HWND) {
+    let Some(id) = WANT_FOCUS.with(|w| w.get()) else { return };
+    if hwnd_of(id) == Some(hwnd) {
+        give_focus(id, hwnd);
+    }
+}
+
+/// Ese panel ya no espera el foco (se oculto, se cerro, Ethereon lo tomo con `blur`).
+fn forget_focus(id: Option<u64>) {
+    WANT_FOCUS.with(|w| {
+        if id.is_none() || w.get() == id {
+            w.set(None);
+        }
+    });
 }
 
 fn bounds(id: u64, rect: Rect) -> Result<(), String> {
@@ -816,28 +1049,58 @@ fn bounds(id: u64, rect: Rect) -> Result<(), String> {
     .flatten()
     .ok_or_else(|| format!("no pane {id}"))?;
     let Some(hwnd) = hwnd_of(id) else { return Ok(()) };
+    // Los hijos no reciben WM_DPICHANGED: la escala se mira con cada cambio, antes de mover el panel,
+    // asi la grilla se acomoda una vez, con la fuente y el tamaño nuevos.
+    let scaled = with_pane(id, |a| a.embed_scale()) == Some(true);
     unsafe {
         let _ = SetWindowPos(hwnd, None, rect.x, rect.y, rect.w.max(1), rect.h.max(1), SWP_NOZORDER | SWP_NOACTIVATE);
     }
     apply_region(hwnd, rect, &holes, radius);
-    // Los hijos no reciben WM_DPICHANGED: la escala se mira con cada cambio.
-    with_pane(id, |a| a.embed_dpi());
+    if scaled {
+        // Con el mismo tamaño en pixeles no hubo WM_SIZE.
+        with_pane(id, |a| a.on_size());
+    }
     Ok(())
 }
 
 fn visible(id: u64, visible: bool) -> Result<(), String> {
     let app = app_rc(id).ok_or_else(|| format!("no pane {id}"))?;
-    if let Some(hwnd) = hwnd_of(id) {
-        show(hwnd, visible);
+    let hwnd = hwnd_of(id);
+    if !visible {
+        forget_focus(Some(id));
     }
     if let Ok(mut a) = app.try_borrow_mut() {
-        let stale = a.embed.as_mut().map(|e| {
+        // La primera vez, si falta el overlay o el cover, se espera un poco (`embed_reveal`).
+        let wait = visible && a.embed.as_ref().is_some_and(|e| !e.shown) && !a.embed_complete();
+        if let Some(e) = a.embed.as_mut() {
             e.visible = visible;
-            e.stale
-        });
-        if visible && stale == Some(true) {
+            e.reveal_at = (visible && wait).then(Instant::now);
+            e.shown |= visible && !wait;
+        }
+        if let Some(hwnd) = hwnd {
+            unsafe {
+                if wait {
+                    let _ = SetTimer(Some(hwnd), crate::TIMER_REVEAL, 15, None);
+                } else {
+                    let _ = KillTimer(Some(hwnd), crate::TIMER_REVEAL);
+                }
+            }
+        }
+        // El overlay al dia ya (un diseño que cambio mientras estaba oculto; uno que nunca lo pidio):
+        // si otro panel ya lo tiene, entra en este mismo cuadro.
+        if visible {
+            a.sync_overlay();
+        }
+        if wait {
+            return Ok(());
+        }
+        // Antes de mostrarla: la ventana aparece con el cuadro de ahora y no con el ultimo de antes.
+        if visible && a.embed.as_ref().is_some_and(|e| e.stale) {
             a.render();
         }
+    }
+    if let Some(hwnd) = hwnd {
+        show(hwnd, visible);
     }
     Ok(())
 }
@@ -890,9 +1153,11 @@ fn set_theme(colors: Option<Colors>) -> Result<(), String> {
 }
 
 fn close(id: u64) {
+    forget_focus(Some(id));
     // Primero fuera del host: asi `on_destroy` sabe que lo cerro Ethereon.
     let Some(rec) = with_host(|h| h.panes.remove(&id)).flatten() else { return };
-    if let Ok(a) = rec.app.try_borrow() {
+    if let Ok(mut a) = rec.app.try_borrow_mut() {
+        a.save_pending();
         for t in &a.tabs {
             t.pty.close();
         }
@@ -903,6 +1168,9 @@ fn close(id: u64) {
         }
         crate::set_app(rec.hwnd, None);
     }
+    // Que no quede en APPS con el timer cerrado, con la ventana que sea: el bucle de mensajes lo
+    // esperaria y la espera fallaria al instante.
+    crate::APPS.with(|a| a.borrow_mut().retain(|(_, x)| !Rc::ptr_eq(x, &rec.app)));
     let timer = rec.app.try_borrow().ok().map(|a| a.frame_timer);
     if let Some(t) = timer {
         unsafe {
@@ -956,6 +1224,10 @@ fn reparent(id: u64, parent: u64, rect: Rect, visible: bool) -> Result<(), Strin
                 e.drawn = false;
             }
             a.interval = crate::refresh_interval(hwnd);
+            // Si su ventana vieja murio sin WM_DESTROY (la de Ethereon se cerro con el proceso, al
+            // actualizar), la app seguia anotada con ella: dos veces en APPS y, al cerrar el panel,
+            // una con el timer ya cerrado, que hacia fallar la espera para siempre.
+            crate::APPS.with(|a| a.borrow_mut().retain(|(_, x)| !Rc::ptr_eq(x, &app)));
             crate::set_app(hwnd, Some(app.clone()));
             with_host(|h| {
                 if let Some(r) = h.panes.get_mut(&id) {
@@ -971,6 +1243,8 @@ fn reparent(id: u64, parent: u64, rect: Rect, visible: bool) -> Result<(), Strin
     if let Ok(mut a) = app.try_borrow_mut() {
         if let Some(e) = a.embed.as_mut() {
             e.visible = visible;
+            e.shown |= visible;
+            e.reveal_at = None;
         }
         // Por si el tamaño no cambio (WM_SIZE no dibuja) o estaba pendiente.
         a.render();
@@ -1026,7 +1300,7 @@ fn reap() {
 
 fn handle(op: Op) {
     let r = match op {
-        Op::Open { id, shell, cwd, rect, visible, focus, parent, env } => open(id, shell, cwd, rect, visible, focus, parent, env).map_err(|e| (Some(id), e)),
+        Op::Open { id, shell, cwd, rect, visible, focus, parent, settings, env } => open(id, shell, cwd, rect, visible, focus, parent, settings, env).map_err(|e| (Some(id), e)),
         Op::Bounds { id, rect } => bounds(id, rect).map_err(|e| (Some(id), e)),
         Op::Visible { id, visible: v } => visible(id, v).map_err(|e| (Some(id), e)),
         Op::Holes { id, rects } => holes(id, rects).map_err(|e| (Some(id), e)),
@@ -1038,8 +1312,10 @@ fn handle(op: Op) {
             None => Err((Some(id), format!("no pane {id}"))),
         },
         Op::Blur => {
+            // El teclado es de la interfaz: el panel oculto que esperaba el foco ya no lo toma.
+            forget_focus(None);
             // Llega por el pipe, tarde: si el foco ya volvio a un panel (Alt+Tab a Ethereon se lo
-            // devuelve solo), ese se queda con el.
+            // devuelve, ver docs/etherm-embed.md), ese se queda con el.
             let apps: Vec<Rc<RefCell<App>>> = with_host(|h| h.panes.values().map(|r| r.app.clone()).collect()).unwrap_or_default();
             let has = unsafe { GetFocus() };
             for app in apps {
@@ -1068,6 +1344,15 @@ fn handle(op: Op) {
                 Err((None, format!("keys: {}", bad.join("; "))))
             }
         }
+        Op::Detach { pipe, owner } => detach(pipe, owner).map_err(|e| (None, format!("detach: {e}"))),
+        Op::Attach => {
+            // Si la Ethereon nueva ya se conecto, esta es la vieja que llego tarde: no cambia nada.
+            DETACHED.store(false, Ordering::SeqCst);
+            unsafe {
+                let _ = KillTimer(Some(HWND(HOST_HWND.load(Ordering::Acquire) as *mut _)), TIMER_ADOPT);
+            }
+            Ok(())
+        }
         Op::Close { id } => {
             close(id);
             Ok(())
@@ -1088,7 +1373,8 @@ fn handle(op: Op) {
 fn quit() {
     let apps: Vec<Rc<RefCell<App>>> = with_host(|h| h.panes.values().map(|r| r.app.clone()).collect()).unwrap_or_default();
     for app in apps {
-        if let Ok(a) = app.try_borrow() {
+        if let Ok(mut a) = app.try_borrow_mut() {
+            a.save_pending();
             for t in &a.tabs {
                 t.pty.close();
             }
@@ -1125,7 +1411,19 @@ fn process() {
 extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_OPS => process(),
-        WM_GONE => quit(),
+        // Solo si se fue la Ethereon de ahora y no se espera a otra (ver `detach`).
+        WM_GONE if wp.0 == IO_GEN.load(Ordering::SeqCst) && !DETACHED.load(Ordering::SeqCst) => quit(),
+        WM_GONE => {}
+        WM_ADOPTED => adopted(),
+        WM_TIMER if wp.0 == TIMER_ADOPT => {
+            unsafe {
+                let _ = KillTimer(Some(hwnd), TIMER_ADOPT);
+            }
+            if DETACHED.load(Ordering::SeqCst) {
+                eprintln!("embed: nobody came back after detach: quit");
+                quit();
+            }
+        }
         crate::WM_WAKE | crate::WM_EXIT => {
             let id = if msg == crate::WM_WAKE { wp.0 } else { lp.0 as usize } as u64;
             let done = with_pane(id, |a| {
@@ -1135,11 +1433,9 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                     a.on_exit(id as usize, wp.0 as u32)
                 }
             });
-            // Ocupado (un mensaje adentro de otro): mas tarde.
+            // Ocupado (un mensaje adentro de otro, un dialogo abierto): cuando se desocupe.
             if done.is_none() && app_rc(id).is_some() {
-                unsafe {
-                    let _ = PostMessageW(Some(hwnd), msg, wp, lp);
-                }
+                crate::later(hwnd, msg, wp, lp);
             }
         }
         _ => return unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
@@ -1156,10 +1452,21 @@ pub fn run(parent: u64, loading: Option<std::thread::JoinHandle<config::Loaded>>
     crate::emu::set_options(&loaded.cfg);
     // El dispositivo en otro hilo: el primer panel lo espera (con el host ya andando, no espera).
     let dpi = if unsafe { IsWindow(Some(parent)) }.as_bool() { unsafe { crate::window_dpi(parent) } } else { crate::primary_dpi() };
-    use config::sections::window::Gpu;
-    let kind = if loaded.cfg.startup.gpu == Gpu::Warp { render::Kind::Warp } else { render::Kind::Gpu };
+    let kind = gpu_kind(&loaded.cfg);
     let style = crate::scaled(&loaded.style, 0);
-    let prep = std::thread::Builder::new().name("renderer".into()).spawn(move || Renderer::prepare(&style, dpi, kind).map_err(|e| format!("Could not start Direct3D: {e}"))).map_err(|e| e.to_string())?;
+    // El overlay del diseño se empieza a preparar apenas esta el dispositivo, asi la primera pestaña
+    // lo tiene en su primer cuadro (cover/overlay.rs).
+    let early = (crate::cover::overlay::wanted(&loaded.cfg), loaded.style.palette.clone());
+    let prep = std::thread::Builder::new()
+        .name("renderer".into())
+        .spawn(move || -> Result<render::Prepared, String> {
+            let p = Renderer::prepare(&style, dpi, kind).map_err(|e| format!("Could not start Direct3D: {e}"))?;
+            if let Some(dev) = p.gpu_device() {
+                crate::cover::overlay::prewarm(dev, early.0, early.1);
+            }
+            Ok(p)
+        })
+        .map_err(|e| e.to_string())?;
     unsafe {
         let hinst = GetModuleHandleW(None).map(|m| HINSTANCE(m.0)).map_err(|e| e.to_string())?;
         let pane = WNDCLASSEXW {
@@ -1178,6 +1485,7 @@ pub fn run(parent: u64, loading: Option<std::thread::JoinHandle<config::Loaded>>
         HOST.with(|h| *h.borrow_mut() = Some(Host { hwnd: host, parent, base: None, prep: Some(prep), panes: HashMap::new(), theme: None }));
     }
     start_io();
+    crate::events::note("embed host started");
     emit(Ev::Hello { version: env!("CARGO_PKG_VERSION").to_string() });
     if !unsafe { IsWindow(Some(parent)) }.as_bool() {
         error(None, "The parent window does not exist.");
@@ -1191,7 +1499,8 @@ pub fn run(parent: u64, loading: Option<std::thread::JoinHandle<config::Loaded>>
 fn quit_ptys() {
     let apps: Vec<Rc<RefCell<App>>> = with_host(|h| h.panes.drain().map(|(_, r)| r.app).collect()).unwrap_or_default();
     for app in apps {
-        if let Ok(a) = app.try_borrow() {
+        if let Ok(mut a) = app.try_borrow_mut() {
+            a.save_pending();
             for t in &a.tabs {
                 t.pty.close();
             }
@@ -1205,9 +1514,23 @@ fn message_loop() {
     let mut msg = MSG::default();
     loop {
         reap();
-        let timers: Vec<(HANDLE, isize)> = crate::APPS.with(|a| a.borrow().iter().filter_map(|(h, app)| app.try_borrow().ok().map(|a| (a.frame_timer, *h))).take(63).collect());
+        let mut timers: Vec<(HANDLE, isize)> = crate::APPS.with(|a| a.borrow().iter().filter_map(|(h, app)| app.try_borrow().ok().map(|a| (a.frame_timer, *h))).collect());
+        // Un handle repetido hace fallar la espera al instante (ERROR_INVALID_PARAMETER).
+        let mut seen = std::collections::HashSet::new();
+        timers.retain(|t| seen.insert(t.0 .0 as isize));
+        timers.truncate(63);
         let handles: Vec<HANDLE> = timers.iter().map(|t| t.0).collect();
         let r = unsafe { MsgWaitForMultipleObjectsEx(if handles.is_empty() { None } else { Some(&handles) }, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+        if r == WAIT_FAILED {
+            // Un timer cerrado o invalido: sin esperar, el bucle giraba sin parar (un nucleo entero).
+            // Se espera un poco y se sigue; los mensajes se atienden igual.
+            if crate::test_mode() {
+                eprintln!("embed: wait failed: {}", std::io::Error::last_os_error());
+            }
+            // Lo que quedo anotado con una ventana que ya no existe (y quiza su timer cerrado) sale.
+            crate::APPS.with(|a| a.borrow_mut().retain(|(h, _)| unsafe { IsWindow(Some(HWND(*h as *mut _))) }.as_bool()));
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
         let i = r.0.wrapping_sub(WAIT_OBJECT_0.0) as usize;
         if i < timers.len() {
             crate::with_app_for(HWND(timers[i].1 as *mut _), |a| a.on_frame());
@@ -1233,17 +1556,49 @@ fn message_loop() {
 }
 
 impl App {
-    /// La escala del monitor de la ventana de Ethereon (un hijo no recibe WM_DPICHANGED).
-    pub(crate) fn embed_dpi(&mut self) {
-        if self.embed.as_ref().is_none_or(|e| e.orphan) {
+    /// Esta todo lo del primer cuadro: el overlay del diseño (o no hay, o no anda) y el cover.
+    fn embed_complete(&self) -> bool {
+        !self.renderer.over.loading() && self.tabs[self.active].pty.pre_ready()
+    }
+
+    /// Un panel que espera para mostrarse por primera vez (`visible`): se muestra cuando tiene su
+    /// overlay y su cover, o pasado `REVEAL_WAIT` igual.
+    pub(crate) fn embed_reveal(&mut self) {
+        let Some(at) = self.embed.as_ref().and_then(|e| e.reveal_at) else { return };
+        if !self.embed_complete() && at.elapsed() < REVEAL_WAIT {
             return;
         }
-        let d = unsafe { crate::window_dpi(self.hwnd) };
-        if d != self.dpi {
-            self.dpi = d;
-            self.interval = crate::refresh_interval(self.hwnd);
-            self.set_font();
+        if let Some(e) = self.embed.as_mut() {
+            e.reveal_at = None;
+            e.shown = true;
         }
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), crate::TIMER_REVEAL);
+        }
+        self.render();
+        show(self.hwnd, true);
+    }
+
+    /// La escala del monitor de la ventana de Ethereon (un hijo no recibe WM_DPICHANGED).
+    pub(crate) fn embed_dpi(&mut self) {
+        if self.embed_scale() {
+            self.on_size();
+        }
+    }
+
+    /// Toma la escala de la ventana de arriba y su fuente, sin acomodar la grilla. Devuelve si cambio.
+    fn embed_scale(&mut self) -> bool {
+        if self.embed.as_ref().is_none_or(|e| e.orphan) {
+            return false;
+        }
+        let d = unsafe { crate::window_dpi(self.hwnd) };
+        if d == self.dpi {
+            return false;
+        }
+        self.dpi = d;
+        self.interval = crate::refresh_interval(self.hwnd);
+        let s = crate::scaled(&self.style, self.zoom);
+        self.renderer.set_font(&s, d).is_ok()
     }
 
     /// La carpeta de la shell cambio: `cwd`.
@@ -1270,10 +1625,13 @@ mod tests {
     #[test]
     fn parses_every_op() {
         let open = parse(r#"{"op":"open","id":7,"shell":"gitbash","cwd":"C:\\dev","rect":[10,20,300,200],"visible":false,"focus":true,"parent":1234}"#).unwrap();
-        assert_eq!(open, Op::Open { id: 7, shell: Some("gitbash".into()), cwd: Some(r"C:\dev".into()), rect: r(10, 20, 300, 200), visible: false, focus: true, parent: Some(1234), env: Default::default() });
+        assert_eq!(open, Op::Open { id: 7, shell: Some("gitbash".into()), cwd: Some(r"C:\dev".into()), rect: r(10, 20, 300, 200), visible: false, focus: true, parent: Some(1234), settings: false, env: Default::default() });
         // Lo que falta, por defecto: visible, sin foco, shell y carpeta por defecto, la ventana de --embed.
         let open = parse(r#"{"op":"open","id":1,"shell":null,"cwd":null,"rect":[0,0,10,10]}"#).unwrap();
-        assert_eq!(open, Op::Open { id: 1, shell: None, cwd: None, rect: r(0, 0, 10, 10), visible: true, focus: false, parent: None, env: Default::default() });
+        assert_eq!(open, Op::Open { id: 1, shell: None, cwd: None, rect: r(0, 0, 10, 10), visible: true, focus: false, parent: None, settings: false, env: Default::default() });
+        // El panel de settings (Settings → Etherm de Ethereon).
+        let open = parse(r#"{"op":"open","id":2,"rect":[0,0,10,10],"settings":true}"#).unwrap();
+        assert_eq!(open, Op::Open { id: 2, shell: None, cwd: None, rect: r(0, 0, 10, 10), visible: true, focus: false, parent: None, settings: true, env: Default::default() });
         let open = parse(r#"{"op":"open","id":1,"rect":[0,0,10,10],"env":{"ETHEREON_TERMINAL":"ab12"}}"#).unwrap();
         assert!(matches!(open, Op::Open { env, .. } if env.get("ETHEREON_TERMINAL").map(String::as_str) == Some("ab12")));
         assert_eq!(parse(r#"{"op":"bounds","id":2,"rect":[1,2,3,4]}"#).unwrap(), Op::Bounds { id: 2, rect: r(1, 2, 3, 4) });
@@ -1358,6 +1716,41 @@ mod tests {
 
     fn m(ctrl: bool, shift: bool, alt: bool) -> Mods {
         Mods { ctrl, shift, alt }
+    }
+
+    #[test]
+    fn focus_waits_for_the_pane_to_show() {
+        // Ethereon pide el foco en cuanto cambia de pestaña, antes de mostrar el panel: se guarda.
+        assert_eq!(focus_plan(false, true, false), FocusPlan::Later);
+        // Tambien con la ventana inactiva: al mostrarse se vuelve a mirar.
+        assert_eq!(focus_plan(false, false, false), FocusPlan::Later);
+        // Con la ventana de Ethereon atras, nada: SetFocus la activaria.
+        assert_eq!(focus_plan(true, false, false), FocusPlan::Skip);
+        // Ya lo tiene: no se anota un WM_SETFOCUS que no va a llegar (callaria el proximo clic).
+        assert_eq!(focus_plan(true, true, true), FocusPlan::Has);
+        assert_eq!(focus_plan(true, true, false), FocusPlan::Now);
+    }
+
+    #[test]
+    fn quiet_focus_is_used_once_and_only_by_its_pane() {
+        let (a, b) = (HWND(0x10 as *mut _), HWND(0x20 as *mut _));
+        QUIET_FOCUS.with(|q| q.set(a.0 as isize));
+        assert!(!quiet_focus(b));
+        assert!(quiet_focus(a));
+        assert!(!quiet_focus(a));
+    }
+
+    #[test]
+    fn a_hidden_or_closed_pane_stops_waiting_for_focus() {
+        WANT_FOCUS.with(|w| w.set(Some(4)));
+        forget_focus(Some(5));
+        assert_eq!(WANT_FOCUS.with(|w| w.get()), Some(4));
+        forget_focus(Some(4));
+        assert_eq!(WANT_FOCUS.with(|w| w.get()), None);
+        // `blur`: el teclado es de la interfaz, nadie espera.
+        WANT_FOCUS.with(|w| w.set(Some(4)));
+        forget_focus(None);
+        assert_eq!(WANT_FOCUS.with(|w| w.get()), None);
     }
 
     #[test]

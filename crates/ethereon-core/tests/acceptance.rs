@@ -71,6 +71,17 @@ async fn acceptance() {
             policy: Some(Policy { mode: Mode::Guarded, ..Default::default() }),
             ..Default::default()
         });
+        d.hosts.push(Host {
+            name: "nopass".into(),
+            hostname: "target".into(),
+            port: 22,
+            user: "nopass".into(),
+            credential: "target-pw".into(),
+            sudo_credential: Some("target-sudo".into()),
+            jump: vec!["bastion".into()],
+            policy: Some(Policy { mode: Mode::Free, ..Default::default() }),
+            ..Default::default()
+        });
         Ok(())
     })
     .unwrap();
@@ -79,7 +90,11 @@ async fn acceptance() {
 
     // Sin huella confirmada no hay conexion.
     let e = b.agent_run(&ctx, "app", "uptime", false, "check").await.unwrap_err();
-    assert!(matches!(e, Error::Ssh(SshError::HostKeyUnknown { .. })), "{e}");
+    // Al agente se le dice que falta confirmarla, sin direcciones ni usuarios; la persona ve
+    // la huella en la alerta.
+    let leaks = |s: &str| ["127.0.0.1", "target", "tester", "SHA256:"].iter().any(|x| s.contains(x));
+    assert!(e.to_string().contains("not confirmed yet") && !leaks(&e.to_string()), "{e}");
+    assert!(matches!(b.alerts()[0].error, SshError::HostKeyUnknown { .. }));
     trust_all(&b, "app").await;
 
     // El agente no ve IPs, usuarios ni credenciales.
@@ -115,6 +130,11 @@ async fn acceptance() {
     assert!(ps.stdout.contains("sudo -k -S"), "sudo was running while ps looked: {}", ps.stdout);
     assert_eq!(ps.masked, 0, "the password is not in any command line");
     assert_eq!(slow.unwrap().stdout.trim(), "done");
+    // Con NOPASSWD sudo no lee la contrasena: el comando tampoco la puede leer (ni en base64,
+    // que no se enmascararia), y la entrada del sudo de arriba ya esta vacia.
+    let r = b.agent_run(&ctx, "nopass", "id -u; cat | base64; timeout 2 cat /proc/$PPID/fd/0 | base64", true, "nopasswd").await.unwrap();
+    println!("sudo NOPASSWD -> {:?} {:?}", r.stdout, r.stderr);
+    assert_eq!((r.stdout.trim(), r.masked), ("0", 0));
     let audit = std::fs::read_to_string(dir.path().join("audit.jsonl")).unwrap();
     assert!(!audit.contains(PW) && !audit.contains(VAULT_TOKEN));
 
@@ -165,8 +185,9 @@ async fn acceptance() {
     b.drop_connections().await;
     let e = b.agent_run(&ctx, "app", "uptime", false, "x").await.unwrap_err();
     println!("key changed -> {e}");
-    assert!(matches!(e, Error::Ssh(SshError::HostKeyChanged { .. })));
+    assert!(e.to_string().contains("CHANGED") && !leaks(&e.to_string()));
     assert_eq!(b.alerts().len(), 1);
+    assert!(matches!(b.alerts()[0].error, SshError::HostKeyChanged { .. }));
 
     // Interruptor general.
     b.set_agent_enabled(false).unwrap();
@@ -466,6 +487,224 @@ async fn paste_image() {
     assert_eq!(s.read(up.as_str()).await.unwrap(), png);
     assert_eq!(s.metadata(up.as_str()).await.unwrap().permissions.unwrap() & 0o777, 0o600);
     assert!(sftp.paste_file(dir.path()).await.is_err(), "una carpeta no se sube");
+}
+
+/// Un host del fixture en esta PC: el bastion (2222) o el viejo (2223).
+async fn local_host(b: &Broker, port: u16) -> Host {
+    let key = std::fs::read_to_string(std::env::var("ETHEREON_TEST_KEY").expect("ETHEREON_TEST_KEY")).unwrap();
+    let host = Host {
+        name: format!("h{port}"),
+        hostname: "127.0.0.1".into(),
+        port,
+        user: "tester".into(),
+        credential: "k".into(),
+        ..Default::default()
+    };
+    b.write(|d| {
+        d.credentials.retain(|c| c.id != "k");
+        d.credentials.push(cred("k", CredentialKind::PrivateKey, &key));
+        d.hosts.push(host.clone());
+        Ok(())
+    })
+    .unwrap();
+    trust_all(b, &host.name).await;
+    host
+}
+
+/// Reemplazar un archivo del servidor, con el paso atomico de OpenSSH y sin el (el servidor viejo
+/// no lo ofrece): queda el nuevo con los permisos del de antes y nada mas en la carpeta; y si el
+/// nuevo no se puede poner, el de antes sigue.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "necesita los contenedores de tests/ssh-fixture"]
+async fn replace_never_loses_the_old_file() {
+    use ethereon_core::transfer;
+    let dir = tempfile::tempdir().unwrap();
+    let b = Broker::new(dir.path().to_path_buf(), Arc::new(Quiet));
+    b.create("master-password-1").unwrap();
+    for port in [2222, 2223] {
+        let host = local_host(&b, port).await;
+        let conn = b.connection(&host).await.unwrap();
+        let sh = |cmd: &'static str| {
+            let conn = conn.clone();
+            async move {
+                let r = ethereon_core::ssh::exec(&conn, cmd, None, std::time::Duration::from_secs(20), 1 << 20).await.unwrap();
+                String::from_utf8_lossy(&r.stdout).to_string()
+            }
+        };
+        sh("rm -rf rep; mkdir rep; echo old > rep/a.conf; chmod 640 rep/a.conf").await;
+        let sftp = ethereon_core::files::Sftp::open(conn.clone()).await.unwrap();
+        // El fixture es lo que dice ser: el comun falla si el destino existe.
+        sh("echo x > rep/x; echo y > rep/y").await;
+        assert!(sftp.session().rename("rep/x", "rep/y").await.is_err());
+        sh("rm rep/x rep/y").await;
+
+        let (_, _, plan) = transfer::locate_upload(sftp.session(), "rep/a.conf").await.unwrap();
+        let plan = plan.unwrap();
+        transfer::write_replace(&sftp, &plan, b"new\n").await.unwrap();
+        assert_eq!(sh("cat rep/a.conf; stat -c %a rep/a.conf; ls -A rep").await, "new\n640\na.conf\n", "{port}");
+
+        // El temporal desaparece antes de ponerlo: falla, y el de antes esta como estaba.
+        assert!(sftp.replace("rep/gone", "rep/a.conf").await.is_err());
+        assert_eq!(sh("cat rep/a.conf; ls -A rep").await, "new\na.conf\n", "{port}");
+        sh("rm -rf rep").await;
+    }
+}
+
+/// Copiar una carpeta con un enlace que vuelve a ella y otro que no lleva a nada: termina, trae lo
+/// demas (tambien lo que hay del otro lado de un enlace) y dice cuales faltaron. Y un comando que
+/// escribe sin parar se corta mucho antes del tiempo limite.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "necesita los contenedores de tests/ssh-fixture"]
+async fn links_and_floods_end() {
+    use ethereon_core::remote::{Remote, Scp};
+    use ethereon_core::{files::Sftp, ssh::exec, Error};
+    use std::time::Duration;
+    let dir = tempfile::tempdir().unwrap();
+    let b = Broker::new(dir.path().join("data"), Arc::new(Quiet));
+    b.create("master-password-1").unwrap();
+    let no = std::sync::atomic::AtomicBool::new(false);
+    let quiet = |_: u64, _: &str| {};
+    let mut both = Vec::new();
+    for port in [2222, 2223] {
+        let conn = b.connection(&local_host(&b, port).await).await.unwrap();
+        let make = "rm -rf lnk; mkdir -p lnk/a/sub lnk/other; echo 1 > lnk/a/f; echo 2 > lnk/other/g; ln -s .. lnk/a/sub/up; ln -s ../other lnk/a/out; ln -s nowhere lnk/a/lost";
+        exec(&conn, make, None, Duration::from_secs(20), 1 << 20).await.unwrap();
+        let r = Remote::Sftp(Sftp::open(conn.clone()).await.unwrap());
+        let into = dir.path().join(format!("got{port}"));
+        std::fs::create_dir_all(&into).unwrap();
+        let e = r.download("lnk/a", &into, &quiet, &no).await.unwrap_err();
+        assert!(matches!(&e, Error::Partial(m) if m.contains("sub/up") && m.contains("a/lost") && !m.contains("a/out")), "{port}: {e}");
+        assert_eq!(std::fs::read(into.join("a/out/g")).unwrap(), b"2\n");
+        assert_eq!(std::fs::read(into.join("a/f")).unwrap(), b"1\n");
+        assert!(!into.join("a/sub/up").exists() && !into.join("a/lost").exists());
+        both.push((r, conn));
+    }
+    let to = |conn| async move { String::from_utf8(exec(conn, "cd lnk/to && find . | sort | tr '\\n' ' '; rm -rf ../to; mkdir ../to", None, Duration::from_secs(20), 1 << 20).await.unwrap().stdout).unwrap() };
+    let conn = &both[1].1;
+    to(conn).await;
+    exec(conn, "mkdir -p lnk/to", None, Duration::from_secs(20), 1 << 20).await.unwrap();
+    assert!(matches!(both[0].0.copy_to(&both[1].0, "lnk/a", "lnk/to", &quiet, &no).await, Err(Error::Partial(_))));
+    let tree = "./a ./a/f ./a/out ./a/out/g ./a/sub ";
+    assert_eq!(to(conn).await.trim_start_matches(". "), tree);
+    // Por SCP se baja y se sube: lo que falto al bajar se dice al final.
+    assert!(matches!(both[0].0.copy_to(&Remote::Scp(Scp::new(conn.clone())), "lnk/a", "lnk/to", &quiet, &no).await, Err(Error::Partial(_))));
+    assert_eq!(to(conn).await.trim_start_matches(". "), tree);
+
+    let start = std::time::Instant::now();
+    let r = exec(conn, "yes", None, Duration::from_secs(120), 64 * 1024).await.unwrap();
+    assert!(r.truncated && !r.timed_out && r.stdout.len() == 64 * 1024);
+    assert!(start.elapsed() < Duration::from_secs(60), "{:?}", start.elapsed());
+    // Uno que escribe mucho pero termina, termina.
+    let r = exec(conn, "yes | head -c 3000000; exit 7", None, Duration::from_secs(60), 64 * 1024).await.unwrap();
+    assert!(r.truncated && r.exit_code == Some(7));
+}
+
+/// Las transferencias de la persona (subir, bajar, de un servidor a otro) al reemplazar un archivo
+/// grande: cancelar deja el de antes entero, y al terminar queda el nuevo con los permisos y el
+/// enlace de antes. En los dos servidores.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "necesita los contenedores de tests/ssh-fixture"]
+async fn person_replaces_files() {
+    use ethereon_core::files::Sftp;
+    use ethereon_core::remote::Remote;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let dir = tempfile::tempdir().unwrap();
+    let b = Broker::new(dir.path().join("data"), Arc::new(Quiet));
+    b.create("master-password-1").unwrap();
+    let big = vec![b'n'; 700 * 1024];
+    let local = dir.path().join("sent");
+    std::fs::create_dir_all(local.join("sub")).unwrap();
+    std::fs::write(local.join("big.bin"), &big).unwrap();
+    std::fs::write(local.join("sub/small.txt"), b"new small\n").unwrap();
+    let no = AtomicBool::new(false);
+    let quiet = |_: u64, _: &str| {};
+    let mut both = Vec::new();
+    for port in [2222, 2223] {
+        let host = local_host(&b, port).await;
+        let conn = b.connection(&host).await.unwrap();
+        let sh = |cmd: &'static str| {
+            let conn = conn.clone();
+            async move {
+                let r = ethereon_core::ssh::exec(&conn, cmd, None, std::time::Duration::from_secs(20), 1 << 20).await.unwrap();
+                String::from_utf8_lossy(&r.stdout).trim().to_string()
+            }
+        };
+        let r = Remote::Sftp(Sftp::open(conn.clone()).await.unwrap());
+        // `big.bin` es un enlace a un archivo con otros permisos; `small.txt` tiene otro nombre (enlace duro).
+        sh("rm -rf per; mkdir -p per/sent/sub per/real; echo old > per/real/b; chmod 640 per/real/b; ln -s ../real/b per/sent/big.bin; \
+            echo old > per/sent/sub/small.txt; ln per/sent/sub/small.txt per/real/hard")
+            .await;
+        let state = "cd per; head -c 3 sent/big.bin; echo; wc -c < real/b; stat -c %a real/b; test -L sent/big.bin && echo link; cat real/hard; find . -name '*ethereon-*' | wc -l";
+
+        let cancel = AtomicBool::new(false);
+        let stop = |_: u64, f: &str| cancel.store(f == "big.bin", Ordering::Relaxed);
+        let e = r.upload(&local.join("big.bin"), "per/sent", &stop, &cancel).await.unwrap_err();
+        assert!(e.to_string().contains("cancelled"), "{e}");
+        assert_eq!(sh(state).await, "old\n4\n640\nlink\nold\n0", "{port}: cancelar deja el de antes");
+        r.upload(&local, "per", &quiet, &no).await.unwrap();
+        assert_eq!(sh(state).await, "nnn\n716800\n640\nlink\nnew small\n0", "{port}: reemplaza lo que hay del otro lado del enlace");
+
+        // Bajar encima de uno que ya esta.
+        let into = dir.path().join(format!("got{port}"));
+        std::fs::create_dir_all(into.join("sent")).unwrap();
+        std::fs::write(into.join("sent/big.bin"), b"mine").unwrap();
+        cancel.store(false, Ordering::Relaxed);
+        assert!(r.download("per/sent/big.bin", &into.join("sent"), &stop, &cancel).await.is_err());
+        assert_eq!(std::fs::read(into.join("sent/big.bin")).unwrap(), b"mine");
+        r.download("per/sent", &into, &quiet, &no).await.unwrap();
+        assert!(std::fs::read(into.join("sent/big.bin")).unwrap() == big);
+        assert_eq!(std::fs::read(into.join("sent/sub/small.txt")).unwrap(), b"new small\n");
+        assert_eq!(std::fs::read_dir(into.join("sent")).unwrap().count(), 2);
+        both.push((r, conn));
+    }
+    // Por SCP, lo mismo: el de antes vuelve si se cancela.
+    {
+        let conn = both[0].1.clone();
+        let sh = |cmd: &'static str| {
+            let conn = conn.clone();
+            async move { String::from_utf8_lossy(&ethereon_core::ssh::exec(&conn, cmd, None, std::time::Duration::from_secs(20), 1 << 20).await.unwrap().stdout).trim().to_string() }
+        };
+        let r = Remote::Scp(ethereon_core::remote::Scp::new(conn.clone()));
+        sh("mkdir -p per/scp/sent/sub; echo old > per/real/s; chmod 750 per/real/s; ln -s ../../real/s per/scp/sent/big.bin; mkdir per/ro; echo keep > per/ro/big.bin; chmod 444 per/ro/big.bin").await;
+        let cancel = AtomicBool::new(false);
+        let stop = |_: u64, f: &str| cancel.store(f == "big.bin", Ordering::Relaxed);
+        assert!(r.upload(&local, "per/scp", &stop, &cancel).await.is_err());
+        let state = "cd per; cat real/s | head -c 3; echo; wc -c < real/s; stat -c %a real/s; test -L scp/sent/big.bin && echo link; ls -A scp/sent";
+        assert_eq!(sh(state).await, "old\n4\n750\nlink\nbig.bin\nsub");
+        r.upload(&local, "per/scp", &quiet, &no).await.unwrap();
+        assert_eq!(sh(state).await, "nnn\n716800\n750\nlink\nbig.bin\nsub");
+        // Uno que no se puede escribir queda como estaba, sin copias al lado.
+        assert!(r.upload(&local.join("big.bin"), "per/ro", &quiet, &no).await.is_err());
+        assert_eq!(sh("cat per/ro/big.bin; ls -A per/ro").await, "keep\nbig.bin");
+        // Uno nuevo cancelado no queda a medias.
+        cancel.store(false, Ordering::Relaxed);
+        assert!(r.upload(&local.join("big.bin"), "per/real", &stop, &cancel).await.is_err());
+        assert_eq!(sh("test -e per/real/big.bin && echo si || echo no").await, "no");
+        // Bajar.
+        let into = dir.path().join("scp");
+        std::fs::create_dir_all(into.join("sent")).unwrap();
+        std::fs::write(into.join("sent/big.bin"), b"mine").unwrap();
+        cancel.store(false, Ordering::Relaxed);
+        assert!(r.download("per/scp/sent", &into, &stop, &cancel).await.is_err());
+        assert_eq!(std::fs::read(into.join("sent/big.bin")).unwrap(), b"mine");
+        r.download("per/scp/sent", &into, &quiet, &no).await.unwrap();
+        assert!(std::fs::read(into.join("sent/big.bin")).unwrap() == big);
+    }
+    // De un servidor al otro.
+    let sh = |i: usize, cmd: &'static str| {
+        let conn = both[i].1.clone();
+        async move { String::from_utf8_lossy(&ethereon_core::ssh::exec(&conn, cmd, None, std::time::Duration::from_secs(20), 1 << 20).await.unwrap().stdout).trim().to_string() }
+    };
+    sh(1, "rm -rf per/sent; mkdir per/sent; echo old > per/sent/big.bin").await;
+    let cancel = AtomicBool::new(false);
+    let stop = |_: u64, f: &str| cancel.store(f == "big.bin", Ordering::Relaxed);
+    assert!(both[0].0.copy_to(&both[1].0, "per/sent/big.bin", "per/sent", &stop, &cancel).await.is_err());
+    assert_eq!(sh(1, "cat per/sent/big.bin; ls -A per/sent").await, "old\nbig.bin");
+    both[0].0.copy_to(&both[1].0, "per/sent", "per", &quiet, &no).await.unwrap();
+    assert_eq!(sh(1, "wc -c < per/sent/big.bin; cat per/sent/sub/small.txt; ls -A per/sent").await, "716800\nnew small\nbig.bin\nsub");
+    for i in [0, 1] {
+        sh(i, "rm -rf per").await;
+    }
 }
 
 /// Un servidor que solo acepta los intercambios de claves de un F5 (ECDH NIST y los de

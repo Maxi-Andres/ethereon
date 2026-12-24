@@ -12,21 +12,26 @@
 //! - `broker`: une todo; lo usan la interfaz y el servidor MCP.
 //! - `mcp`: el servidor MCP por HTTP para los agentes.
 //! - `import`: ~/.ssh/config y archivos de clave.
+//! - `disk`: reemplazar un archivo local sin que un corte de luz lo deje a medias.
 //! - `files`: SFTP y disco local para la persona.
 //! - `transfer`: archivos del agente por SFTP (`download` / `upload`), con sus reglas.
 
 pub mod audit;
 pub mod broker;
 pub mod diag;
+pub mod disk;
 pub mod export;
 pub mod files;
 pub mod import;
 pub mod intent;
+mod links;
 pub mod mask;
 pub mod mcp;
 pub mod model;
+mod opts;
 pub mod policy;
 pub mod remote;
+mod sed;
 pub mod serial;
 pub mod shell;
 pub mod ssh;
@@ -46,6 +51,9 @@ pub enum Error {
     Corrupt,
     #[error("{0}")]
     Invalid(String),
+    /// Se copio todo menos unos enlaces (ver links.rs).
+    #[error("{0}")]
+    Partial(String),
     #[error("not found: {0}")]
     NotFound(String),
     #[error("{0}")]

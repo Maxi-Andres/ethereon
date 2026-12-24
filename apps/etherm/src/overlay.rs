@@ -49,7 +49,7 @@ pub fn highlight(f: &mut Frame, h: &Highlighter, pal: &Palette, r: &mut Renderer
     for row in 0..rows {
         let base = row * cols;
         // Sin texto sin color propio no hay nada que resaltar (los espacios no cuentan: el
-        // splash es todo color y sin esto pasaba las reglas por sus 44 lineas).
+        // cover es todo color y sin esto pasaba las reglas por sus 44 lineas).
         if !(0..cols).any(|c| f.plain[base + c] && f.chars[base + c] != ' ') {
             continue;
         }
@@ -322,6 +322,14 @@ pub fn panels(out: &mut [GpuCell], cols: usize, rows: usize, v: &ViewState, pal:
         fill(out, cols, row, col0, w, pal.bg, pal.accent, r);
         put(out, cols, row, col0 + 1, m, pal.bg, pal.accent, r);
     }
+}
+
+/// Lo que pasaria al soltar lo que se arrastra encima (dragdrop.rs): una barra arriba a la derecha,
+/// con el titulo en el color de acento, o en rojo si no se puede.
+pub fn drop_bar(out: &mut [GpuCell], cols: usize, text: &str, ok: bool, pal: &Palette, r: &mut Renderer) {
+    let panel_bg = mix(pal.bg, pal.fg, 0.10);
+    let accent = if ok { pal.accent } else { tone_color(Tone::Red, pal, &[None; 7]) };
+    bar(out, cols, " Drop ", &format!(" {text} "), accent, pal, panel_bg, r);
 }
 
 /// Una barra arriba a la derecha (como la de busqueda): el titulo en el color `accent` y el texto.

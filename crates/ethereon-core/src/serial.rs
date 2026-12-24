@@ -331,6 +331,12 @@ pub struct Conn {
     writing: Arc<AtomicUsize>,
     /// Los comandos del agente van de a uno; `ready` y `exec` lo toman.
     turn: Mutex<()>,
+    /// Lo que el agente escribio en la consola y todavia no mando con un Enter.
+    pub unsent: Mutex<String>,
+    /// El agente pudo dejar un programa corriendo ahi (escribio en la consola, o un comando no
+    /// volvio al prompt): un `Password:` puede ser de ese programa y no del equipo. Se apaga al
+    /// volver a ver el prompt.
+    pub unsure: AtomicBool,
     pub last_used: Mutex<Instant>,
 }
 
@@ -410,8 +416,15 @@ impl Conn {
             history,
             writing,
             turn: Mutex::new(()),
+            unsent: Default::default(),
+            unsure: AtomicBool::new(false),
             last_used: Mutex::new(Instant::now()),
         })
+    }
+
+    /// La ultima linea de la pantalla.
+    pub fn screen_line(&self) -> String {
+        last_line(&self.read_since(None, TAIL).data)
     }
 
     /// Hasta donde llego el puerto (la posicion del proximo byte).
@@ -433,6 +446,14 @@ impl Conn {
         }
         let data = h.buf.iter().skip((from - h.start) as usize).copied().collect();
         Since { data, cursor: end, skipped }
+    }
+
+    /// Hasta `max` bytes de lo que llego justo antes de `pos` (lo que siga guardado).
+    pub fn before(&self, pos: u64, max: usize) -> Vec<u8> {
+        let h = self.history.lock().unwrap();
+        let to = pos.clamp(h.start, h.end());
+        let from = to.saturating_sub(max as u64).max(h.start);
+        h.buf.iter().skip((from - h.start) as usize).take((to - from) as usize).copied().collect()
     }
 
     /// Manda un Break (la linea en 0 durante `dur`). Se turna con las escrituras.
@@ -554,6 +575,50 @@ pub fn asks(line: &str) -> Option<Asks> {
         }
     }
     None
+}
+
+/// Preguntas donde un Enter solo ya es una respuesta (`Proceed with reload? [confirm]`).
+const QUESTIONS: &[&str] = &["[confirm]", "(confirm)", "[y/n", "(y/n", "[yes", "(yes", "[no", "y/n]", "yes/no"];
+
+/// Si la consola quedo esperando una respuesta, o con algo escrito sin mandar (`Switch#reloa`):
+/// ahi un Enter no es para despertarla, contesta o manda lo que haya.
+pub fn pending(line: &str, prompt: &Regex) -> bool {
+    let l = line.trim();
+    if l.is_empty() || prompt.is_match(line) || asks(line).is_some() || pager_in(line) {
+        return false;
+    }
+    let low = l.to_lowercase();
+    QUESTIONS.iter().any(|q| low.contains(q)) || l.ends_with('?') || low.ends_with("]:") || typed_text(line, prompt).is_some()
+}
+
+/// Lo que hay escrito despues del prompt en `line`, si lo hay. El prompt es la primera palabra
+/// de la linea (o algo entre corchetes: `[admin@router] > `); asi una barra de progreso o un
+/// mensaje con un `>` en el medio no parecen algo escrito.
+pub fn typed_text(line: &str, prompt: &Regex) -> Option<String> {
+    let l = line.trim();
+    let end = l.char_indices().find(|&(i, c)| {
+        let head = &l[..i + c.len_utf8()];
+        matches!(c, '#' | '>' | '$' | '%') && (head.starts_with('[') || !head.contains(' ')) && prompt.is_match(head)
+    });
+    let rest = end.map(|(i, c)| l[i + c.len_utf8()..].trim())?;
+    rest.chars().any(char::is_alphanumeric).then(|| rest.to_string())
+}
+
+/// Un error de la consola que se le puede contar al agente tal cual (sin puerto ni usuarios).
+#[derive(Debug)]
+pub struct Told(pub &'static str);
+
+impl std::fmt::Display for Told {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for Told {}
+
+/// Comandos que cierran la sesion: el login que aparece despues es el del equipo.
+pub fn logs_out(line: &str) -> bool {
+    matches!(line.trim().to_lowercase().as_str(), "" | "exit" | "logout" | "quit" | "end" | "disable")
 }
 
 /// Lo que dijo el equipo despues de mandar un comando. Junta los bytes, reconoce el prompt
@@ -722,6 +787,11 @@ pub fn exec(conn: &Conn, command: &str, prompt: &Regex, timeout: Duration, max: 
         }
     }
     conn.touch();
+    if at_prompt {
+        conn.unsure.store(false, Ordering::SeqCst);
+    } else if !logs_out(command) {
+        conn.unsure.store(true, Ordering::SeqCst);
+    }
     let truncated = col.truncated;
     let (output, prompt) = col.finish(command, at_prompt);
     Ok(ExecOut { output, prompt, truncated, timed_out: !at_prompt })
@@ -877,10 +947,15 @@ pub struct Login {
 /// es de usuario (`>`) y hay contrasena de `enable`, entra al modo privilegiado. Devuelve el
 /// prompt. Lo que el equipo diga en el camino (banner, eco del usuario) se descarta.
 /// `silent`: si en ese tiempo no llega ni un byte, se abandona antes del timeout.
+/// Si en pantalla quedo una pregunta o algo escrito a medias, no manda nada: ese Enter
+/// confirmaria un `reload` o mandaria lo que la persona estaba escribiendo.
 pub fn ready(conn: &Conn, prompt: &Regex, login: &Login, timeout: Duration, silent: Option<Duration>) -> io::Result<String> {
     let _turn = conn.turn.lock().unwrap();
     let tap = conn.tap();
     let mut col = Collector::new(prompt.clone(), 64 * 1024);
+    if pending(&conn.screen_line(), prompt) || !conn.unsent.lock().unwrap().trim().is_empty() {
+        return Err(io::Error::other(Told("it is waiting for an answer, or has text typed and not sent. Look at it with console_read and answer with console_send, or ask the user")));
+    }
     conn.write(b"\r")?;
     let deadline = Instant::now() + timeout;
     let mut sent_user = 0;
@@ -918,7 +993,11 @@ pub fn ready(conn: &Conn, prompt: &Regex, login: &Login, timeout: Duration, sile
             Some(Step::Prompt) => settling = Some(Instant::now()),
             Some(Step::More) => {
                 settling = None;
-                match asks(&col.last_line()) {
+                let ask = asks(&col.last_line());
+                if ask.is_some() && conn.unsure.load(Ordering::SeqCst) {
+                    return Err(io::Error::other(Told("it asks for a login right after something the agent ran, and that could be a program asking instead of the device. Ask the user to log in from its terminal in Ethereon")));
+                }
+                match ask {
                     Some(Asks::Username) => {
                         let u = login.user.as_deref().filter(|u| !u.trim().is_empty()).ok_or_else(|| fail("the console asks for a username and the host has none"))?;
                         if sent_user >= 2 {
@@ -952,6 +1031,7 @@ pub fn ready(conn: &Conn, prompt: &Regex, login: &Login, timeout: Duration, sile
                         continue;
                     }
                     conn.touch();
+                    conn.unsure.store(false, Ordering::SeqCst);
                     return Ok(line);
                 }
             }
@@ -1156,6 +1236,68 @@ mod tests {
         link.0.lock().unwrap().script.push(("\r\r".into(), b"\r\nSwitch#".to_vec(), false));
         let p = ready(&conn, &re(), &login, Duration::from_secs(3), None).unwrap();
         assert_eq!(p, "Switch#");
+    }
+
+    #[test]
+    fn pending_questions_and_half_typed_lines() {
+        for l in [
+            "Proceed with reload? [confirm]",
+            "System configuration has been modified. Save? [yes/no]: ",
+            "Delete flash:/x? [confirm]",
+            "Destination filename [startup-config]?",
+            "Address or name of remote host []:",
+            "Do you want to continue (y/n)?",
+            "Switch#reloa",
+            "user@host:~$ sudo reboot",
+            "[admin@MikroTik] > /system reset",
+        ] {
+            assert!(pending(l, &re()), "{l:?}");
+        }
+        for l in [
+            "",
+            "Switch#",
+            "[admin@MikroTik] > ",
+            "Username: ",
+            "Password:",
+            " --More-- ",
+            "Press RETURN to get started.",
+            "Loading c2960.bin ########",
+            "Loading image ####### 45",
+            "*Mar  1 00:00:52: %SYS-5-CONFIG_I: Configured from console",
+        ] {
+            assert!(!pending(l, &re()), "{l:?}");
+        }
+        assert_eq!(typed_text("Switch#show ver", &re()).as_deref(), Some("show ver"));
+    }
+
+    #[test]
+    fn ready_never_answers_a_pending_question() {
+        let link = FakeLink::new(&[]);
+        let conn = Conn::new(Box::new(link.clone())).unwrap();
+        let tap = conn.tap();
+        link.push(b"reload\r\nProceed with reload? [confirm]");
+        tap.recv(Duration::from_secs(1)).unwrap();
+        let e = ready(&conn, &re(), &Login::default(), Duration::from_secs(2), None).unwrap_err();
+        assert!(e.to_string().contains("waiting for an answer"), "{e}");
+        assert_eq!(link.written(), "", "not even an Enter");
+    }
+
+    #[test]
+    fn credentials_are_not_typed_into_a_program_left_running() {
+        // Un comando que imita un login y se queda leyendo.
+        let link = FakeLink::new(&[("fake\r", "fake\r\nworking\r\n"), ("\r", "\r\nPassword: ")]);
+        let conn = Conn::new(Box::new(link.clone())).unwrap();
+        let login = Login { user: None, password: Some(Zeroizing::new("s3cret".into())), enable: None };
+        assert!(exec(&conn, "fake", &re(), Duration::from_millis(300), 4096).unwrap().timed_out);
+        let e = ready(&conn, &re(), &login, Duration::from_secs(2), None).unwrap_err();
+        assert!(e.to_string().contains("could be a program"), "{e}");
+        assert!(!link.written().contains("s3cret"));
+
+        // Despues de cerrar la sesion el login es el del equipo.
+        let link = FakeLink::new(&[("exit\r", "exit\r\n\r\nPress RETURN to get started.\r\n"), ("\r", "\r\nPassword: "), ("s3cret\r", "\r\nSwitch#")]);
+        let conn = Conn::new(Box::new(link)).unwrap();
+        assert!(exec(&conn, "exit", &re(), Duration::from_millis(300), 4096).unwrap().timed_out);
+        assert_eq!(ready(&conn, &re(), &login, Duration::from_secs(2), None).unwrap(), "Switch#");
     }
 
     #[test]

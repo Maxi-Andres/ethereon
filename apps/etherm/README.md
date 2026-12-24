@@ -25,7 +25,7 @@ Two downloads, both on the [Releases](https://github.com/MartinSchubert04/Ethere
 
 What both installers do with an Etherm that is running from the folder they update
 (`installer/etherm-common.nsh`, used by `installer/etherm.nsi` and by Ethereon's
-`apps/desktop/src-tauri/nsis/hooks.nsh`):
+`apps/ethereon/src-tauri/nsis/hooks.nsh`):
 
 - Open windows keep running: Windows lets a running exe or a loaded DLL be renamed, so the files in
   use become `<file>.<n>.old`, the new ones are written, and the next install or the uninstall deletes
@@ -52,7 +52,7 @@ etherm powershell       Windows PowerShell 5.1
 etherm -- prog args     any other program
 etherm --cwd C:\dir     start in that folder (combines with any of the above)
 etherm --hud            start with the performance panel on
-etherm --settings       a window with only the settings open (Sample on); closing settings closes it (Ethereon's Settings → Etherm opens this)
+etherm --settings       a window with only the settings open (Sample on); closing settings closes it (Ethereon opens the same screen in a tab: `open` with `settings`)
 etherm --resident       keep a hidden, ready Etherm: the next `etherm` opens in ~22 ms, the hotkey in ~4 ms (~310 MB)
 etherm --resident=off   close it
 etherm --autostart=on   start `etherm --resident` at logon (HKCU Run value "Etherm"); =off removes it
@@ -61,10 +61,14 @@ etherm --export-config [file]   the settings as JSON (see "Settings as JSON"), t
 etherm --import-config <file>   replace the settings with a JSON file's (open windows pick it up)
 ```
 
+The `--settings` window reopens where and at the size it was left (maximized too), at least
+640×420 px CSS. It's kept in `%LOCALAPPDATA%\Etherm\settings-window.txt` (`<ETHERM_CONFIG_DIR>` when
+set), not in `etherm.toml`. If that place is no longer on any monitor, it opens at the default size.
+
 ### Hotkey
 
 The resident Etherm registers a global hotkey, **Ctrl+Alt+T** by default (Ethereon uses
-Ctrl+Shift+Alt+T). A press shows the hidden window in one frame, already with the splash and the
+Ctrl+Shift+Alt+T). A press shows the hidden window in one frame, already with the cover and the
 prompt, and the next hidden Etherm starts building in the background. After a press, the window
 that was shown keeps the hotkey until the new hidden one is ready and takes it over; a press in
 between opens a normal `etherm`. So every press opens a new window, like `wt -w new`.
@@ -84,7 +88,7 @@ height (0.45 by default), and hides it again; it also hides when it loses focus.
 (`autostart`) writes the same HKCU Run value as `--autostart=on`.
 
 The shell gets `TERM_PROGRAM=Etherm` and `COLORTERM=truecolor`. The PowerShell profile and athanor's
-splash check for `Etherm` to pick the athanor theme and show the engraving with Sixel.
+cover check for `Etherm` to pick the athanor theme and show the engraving with Sixel.
 
 ## Keys
 
@@ -112,6 +116,7 @@ splash check for `Etherm` to pick the athanor theme and show the engraving with 
 | Ctrl click | Open the link under the mouse (it is underlined on hover) |
 | Double / triple click | Select a word / a line; Shift click extends |
 | Ctrl , | Settings (also in the ≡ menu) |
+| Ctrl Shift S | Settings over the tab you're on, live: the drawer opens in "This tab" on every page, Cover included (no Sample, no cover preview, no Replay), so each change shows on the real terminal. Ctrl Shift S again, Esc or × closes it; changes are saved as usual. Does nothing in a settings-only window or tab. Ctrl S (no Shift) still goes to the shell: without the kitty or win32-input keyboard protocols the shell can't tell the two apart anyway |
 | Ctrl Shift P | Command palette |
 | F2 (held), or holding Compare | With Settings open: show the tab as it was when Settings opened |
 
@@ -136,9 +141,12 @@ there is no Save button.
 - **Changed rows** have an accent bar and a reset button; each section shows "N changed" and "Reset
   section"; the footer has Undo, Redo, "Revert all" (back to how it was when Settings opened), and
   opens `etherm.toml` or its folder.
-- **Splash page**: instead of Sample it has **Preview**, on as soon as you open the page: a whole new
-  window, shrunk to fit left of the drawer, with the splash and the prompt. See
+- **Cover page**: instead of Sample it has **Preview**, on as soon as you open the page: a whole new
+  window, shrunk to fit left of the drawer, with the cover and the prompt. See
   [Preview](#preview).
+- **Ctrl+Shift+S** opens the same drawer over the tab in **This tab** on every page, Cover included,
+  for editing what you see right now (font, colors, cursor, padding, cover, live overlay) on the real
+  terminal. Sample and Preview are still there if you click them.
 - **This tab / Sample**: Sample replaces the grid with sample output (ls, git diff, logs, the 256
   colors, text styles, box drawing, icons) to judge a scheme or a font.
 - **Compare**: hold F2 or the Compare button to see the tab as it was before.
@@ -181,7 +189,7 @@ has one object per table of `etherm.toml`, with only what differs from the defau
 - **Edit as JSON** (Advanced, the footer's "JSON" button, or the palette) writes `etherm.json` and
   `etherm.schema.json` next to `etherm.toml` and opens it. VS Code reads the schema: it completes the
   keys, shows each one's help and default, and marks the values that don't fit. While `etherm.json`
-  exists, the two files say the same: whichever was saved last wins. The JSON is copied into the TOML
+  exists, the two files say the same: whichever was edited wins (`.etherm.sync.json` keeps what they last agreed on). The JSON is copied into the TOML
   (only the keys that change, comments stay), or a newer TOML rewrites the JSON. A JSON with an error
   changes nothing, and the notice says where (`etherm.json:2:24: ...`). Delete `etherm.json` to stop.
 - **Copy settings as JSON** puts the same text on the clipboard. **Paste settings from JSON**
@@ -205,21 +213,21 @@ over it:
 
 - **`modern` (default)**: a plain shell. The Etherm Modern scheme (background `#101114`, text `#E4E4E7`,
   every readable color at 4.5:1 or more), JetBrains Mono at 11 pt with Symbols Nerd Font Mono and
-  Consolas, 120x30 cells, no splash. It reads none of athanor's files.
-- **`athanor`** (`auto` in older files still means this): follows athanor's theme, splash included.
+  Consolas, 120x30 cells, no cover. It reads none of athanor's files.
+- **`athanor`** (`auto` in older files still means this): follows athanor's theme, cover included.
 - **`ethereon`, `athanor-pxplus`, `dark-plus`**: one of athanor's looks, fixed. **`none`**: no preset.
 
 With the `athanor` preset:
 
 - **athanor theme**: the terminal looks like Ethereon's with its Neovim theme
-  (`[data-theme="neovim"]` in `apps/desktop/src/styles/themes.css`, xterm.js options in
+  (`[data-theme="neovim"]` in `apps/ethereon/src/styles/themes.css`, xterm.js options in
   `TermPane.svelte`): background `#0c0c0c`, text `#d4d4d4`, cursor `#d0d0d0`, its 16 ANSI colors,
   block cursor, JetBrains Mono at 14 CSS px (scaled by the monitor's DPI) with Symbols Nerd Font Mono
   for icons (only in Ethereon's unicode-range), then Consolas and Windows' fallback (❯ comes from
   Segoe UI Symbol, as in Ethereon). An icon followed by a space also uses that cell, as in Windows
   Terminal and WezTerm, so it keeps the letter's size (oh-my-posh's GitHub cat); otherwise it is
   centered and shrunk to fit its cell. 185x44 cells, the grid of the reference screenshot. The athanor
-  palette still drives what the shell prints in truecolor (splash, oh-my-posh, PSReadLine).
+  palette still drives what the shell prints in truecolor (cover, oh-my-posh, PSReadLine).
   `ETHERM_STYLE=athanor` brings back the previous look: the palette's colors, PxPlus IBM VGA 8x16
   with Hack Nerd Font Mono, no antialiasing, 164x46 cells.
 - **illusi0n theme, or no athanor files**: Dark+ and Hack Nerd Font Mono.
@@ -227,7 +235,7 @@ With the `athanor` preset:
 The fonts of Ethereon's themes are embedded in the exe (JetBrains Mono latin and latin-ext, regular
 and bold, as woff2 from `@fontsource/jetbrains-mono`, OFL; Geist Mono latin and latin-ext, the
 variable font from `@fontsource-variable/geist-mono`, OFL; PxPlus IBM VGA 8x16, CC BY-SA, and
-Symbols Nerd Font Mono, MIT, both from `apps/desktop/src/fonts`), so nothing has to be installed.
+Symbols Nerd Font Mono, MIT, both from `apps/ethereon/src/fonts`), so nothing has to be installed.
 Loading them costs a few ms (once per renderer: unpacking the woff2 and building the collections;
 the ttf files are read in place, not copied).
 
@@ -344,7 +352,9 @@ file, Etherm behaves as before; the extras below start off.
   `"open"`), the label letters, which kinds are offered, and your own patterns
   (`[[hints.pattern]] regex = 'pod/([a-z0-9-]+)'`, `group = 1`). The nearest to the cursor get the
   shortest labels.
-- **Links** (`[links]`): URLs and OSC 8 links open with Ctrl click. `[[links.rule]]` turns text into a
+- **Links** (`[links]`): URLs and OSC 8 links open with Ctrl click: web, mail, files of this PC and editors
+  (`vscode:`, `cursor:`, `zed:`...). Any other kind of link stays closed and a notice says why; programs and
+  scripts are shown in Explorer instead of run. `[[links.rule]]` turns text into a
   link (`regex = 'INC\d{7}'`, `url = "https://desk.example.com/ticket/$0"`; `$1`, `${name}`; the result
   must be http or https). `paths = true` makes Windows paths links too, with `:line:col`; `editor =
   'code -g "{path}:{line}:{col}"'` opens them in an editor (run directly, without a shell). Output never
@@ -360,6 +370,24 @@ file, Etherm behaves as before; the extras below start off.
   `strip_controls`, and `bracketed = false` for shells that mishandle it. With an image and no text on
   the clipboard, Ctrl+V sends `image` (`"alt-v"` by default, how Claude Code pastes images on Windows;
   `"ctrl-v"` or `"none"`).
+- **Drag and drop**: files and folders dragged from Explorer onto a terminal are typed at the
+  cursor, like Windows Terminal: several separated by a space, no space at the end, through bracketed
+  paste when the app asked for it. Each path is quoted for the shell in front: PowerShell
+  `'C:\a b\c.txt'` (only when needed: spaces, `'`, `$`, `` ` ``, `&`, parentheses, braces, `;`, `,`,
+  `@`, `#`; a `'` inside is doubled), cmd `"C:\a b\c.txt"` (spaces and the characters `cmd /?`
+  lists), WSL `'/mnt/c/a b/c.txt'` (and `\\wsl.localhost\Ubuntu\home` → `'/home'`), Git Bash / MSYS2
+  `'/c/a b/c.txt'`, Cygwin `'/cygdrive/c/...'` (always single quotes, `'` as `'\''`). The shell in front
+  is the tab's, or the last one it started (pwsh → wsl, pwsh → cmd); a program that is not a shell
+  (Claude Code, python) keeps the tab's quoting. Over `ssh`, `plink`, `telnet`, `mosh`, `kubectl`,
+  `oc`, `docker` or `podman` nothing is typed: a local path means nothing there, and the bar says
+  "Local files can't be dropped on a remote shell". Dropped text and links (from a browser, an editor)
+  are pasted like Ctrl+V, with the `[paste]` questions. While dragging, the terminal gets a border
+  and a bar ("Insert 3 paths") in the theme's accent color (red when it can't drop), and Explorer's
+  drag image says "Insert path in PowerShell". With Settings open, dropping imports as before (a
+  scheme, an oh-my-posh config, or an image, video or folder as the cover). `[paste] drop =
+  "windows"` types the Windows paths as Windows Terminal does (double quotes only around spaces);
+  `"off"` turns dropping off. In Ethereon the pane under the mouse gets the drop (each pane is its
+  own drop target), and after the drop the window comes to the front with the keyboard in that pane.
 - **Bell** (`[bell]`): flash and taskbar blink as before, plus `sound` and `background_tabs`.
 - **Commands** (`[commands]`, needs OSC 133 `C` and `D`, which oh-my-posh sends): `show_time = "last"`
   or `"all"` writes how long each command took at the right of its prompt line ("2.3 s", in red "exit 1
@@ -452,46 +480,107 @@ measures the four cases against a copy of the profile. Prompt on screen, release
 the desktop while it was busy (~65 % CPU from other programs): profile copy 922 ms, with the block
 931 ms, plus PSReadLine options and recipes 969 ms, plus a custom prompt 1039 ms.
 
-## Splash
+## Cover
 
 What a new window shows at the top before the prompt: an image next to lines of system info, like
-fastfetch, with an image that keeps moving. Settings → Splash, or `[splash]` in `etherm.toml`.
+fastfetch, with an image that keeps moving. Settings → Cover, or `[cover]` in `etherm.toml`.
 
-`[splash] preset` is the starting point; everything set by hand wins over it, and every option left on
+`[splash]` is the old name of `[cover]` (and `[startup] splash` of `[startup] cover`): it is still read
+the same way, with `[cover]` winning key by key if both are there, and the next save from Settings
+rewrites it as `[cover]`, comments included.
+
+`[cover] preset` is the starting point; everything set by hand wins over it, and every option left on
 `auto` comes from it:
 
 | Preset | What it is |
 |---|---|
-| `auto` (default) | Nothing, or `fetch` as soon as anything else in `[splash]` is set (an image, a line). With the `athanor` look ([Style](#style)), athanor's or illusi0n's, following athanor's theme (`~/.config/athanor/theme`) |
-| `athanor` | athanor's splash, the same bytes as `splash.ps1` (window of at least 120x43). With `[splash.media]` set, that image replaces the engraving; with only its style set (characters, dithering, effects...), the engraving is drawn that way |
+| `auto` (default) | Nothing, or `fetch` as soon as anything else in `[cover]` is set (an image, a line). With the `athanor` look ([Style](#style)), athanor's or illusi0n's, following athanor's theme (`~/.config/athanor/theme`) |
+| `athanor` | athanor's cover, the same bytes as `splash.ps1` (window of at least 120x43). With `[cover.media]` set, that image replaces the engraving; with only its style set (characters, dithering, effects...), the engraving is drawn that way |
 | `illusi0n` | `~/.config/fastfetch/config.jsonc` (the Hardware, Software and Uptime boxes, with their trees and colors) next to anifetch's black hole (`blackhole.mp4`, braille, only foreground), playing for as long as it is on screen |
 | `fetch` | neofetch's lines next to a generated black hole |
 | `dashboard` | Boxes with usage bars and the day (moon, planetary hour, card) next to a plasma |
 | `minimal` | Four lines, no image |
 | `media` | Only the image |
-| `design` | The design named in `[splash] design`: a folder of files that draws whatever it wants. See [Designs](#designs) |
+| `design` | The design named in `[cover] design`: a folder of files that draws whatever it wants. See [Designs](#designs) |
 | `off` | Nothing |
 
-`[startup] splash = "off"` still turns it all off. `[splash] shells` says which shells get it
+`[startup] cover = "off"` still turns it all off. `[cover] shells` says which shells get it
 (PowerShell by default; empty: all), `tabs = "all"` puts it in new tabs too, and `layout`, `valign`,
 `gap` and the paddings place the image and the info. When the window is too narrow, the image goes
 above the info; when it is too short, the image shrinks.
+
+`keep_on_clear` (on by default; Settings → Cover → "Keep on clear") keeps the cover when the shell
+clears the screen (`clear`, `cls`, `Clear-Host`, Ctrl+L): the commands and their output go, the cover is
+drawn again at the top, still moving, and the prompt continues below it as in a new tab. Tabs without a
+cover are not affected. ConPTY doesn't know: after a clear it puts its row 1 at the top,
+so until the output pushes the cover into the history Etherm moves ConPTY's rows down by the cover's
+height (`emu.rs`, `Lift`). When the design no longer fits the window, a clear is a plain one. Off: a clear
+takes the cover too.
+
+The cover on screen follows the size of the window or the pane: it is built again for the new size and
+replaces the old one in its own rows, also in the history, so the drawing stays centered and a design
+changes to its narrow layout while the border is dragged (`emu.rs`, `refit_cover`, `Emu::redraw_cover`).
+The shell's rows and the cursor don't move, so ConPTY, which sees the cover's rows as empty, doesn't notice.
+When the last build took under 5 ms it happens before the frame is drawn; otherwise in the background, only
+for the newest size. In a window smaller than the design's `min`, the cover for that minimum is cut at the
+edge. It stays as it was when a program wrote over it, while an alternate screen program (vim) is open, or
+when the new one needs more rows.
+
+Its rows are never reflowed like text: when the grid narrows each one is cut at the edge and what does not
+fit is kept aside (`Emu::resize`). Reflowed, they would split in two: the panel would land on the drawing,
+the marker cells an overlay looks for would no longer be one per row, and ConPTY would end up rows away from
+the grid. A cover still being built when the size changes is built again for the new one before it goes in
+(`pty.rs`).
 
 ### Designs
 
 A design is a folder in `~/.config/etherm/designs/<name>/` with a `design.json` (texts, data, images, colors and
 where each goes) and, if it wants, shaders: to draw an image, to go from one image to the next, or to paint over
 the whole terminal (the **overlay**: a pet, rain, a CRT). Nothing is compiled into Etherm, and saving a file
-shows the change in the open tabs (the overlay) and in the next ones (the splash).
+shows the change in the open tabs (the overlay) and in the next ones (the cover).
+
+Designs come in two kinds, and Settings lists each where it works:
+
+- A **cover** (gargantua, ronin, sailboat...) has a cover: the text panel and the marker cells its overlay draws
+  its art on. **Design** lists only covers.
+- An **effect** (a pet, a sea behind the text, caret trails, `mascot`, `music`) is only an overlay, with no cover
+  text: it draws over the whole terminal. **Live overlay** lists only effects.
+
+What makes one or the other is in its `design.json` ([docs/etherm-designs.md](../../docs/etherm-designs.md#a-cover-or-an-effect)).
+A design whose `design.json` can't be read is in neither list. A value already in the config that is not of its
+list (an effect as Design) still shows in its row, with a note such as "not a cover".
 
 ```toml
-[splash]
+[cover]
 preset = "design"
-design = "ethereon"
-overlay = "auto"      # auto: the design's own; a design's name: that one's, with any splash; off
+design = "ethereon"   # a cover
+render = ""           # empty: the design's default; one of its modes (hd, dots...) or original, ascii, dither, dots
+
+[live]
+overlay = "gloamwater" # an effect that lives over the whole terminal all the time, on top of the cover's art
 ```
 
-`etherm --check-design <name or folder>` says what is wrong with one and draws it to PNG files without opening a
+**Live overlay** (Settings → Cover → Live overlay) runs alongside the cover design's own overlay instead of
+replacing it: the cover design keeps its art at the top of new tabs, and the live one goes on over the whole
+terminal before and after the cover scrolls away, in every tab, with any cover or none.
+
+`[cover] overlay` is the older way, from before Live overlay. It still works as it did: `auto` (the default) is
+the design's own overlay, `off` none, and a design's name takes the place of the design's own overlay, so the
+design's art is gone (its marker cells are drawn blank). Settings has no row for it while it is `auto`. Set to
+anything else, the Cover page shows it with a notice saying what it does and, for another design's name, a
+**Move to Live overlay** button: it sets `[live] overlay` to that design and `[cover] overlay` back to `auto`, saved
+like any other change (Ctrl+Z undoes it). Etherm never moves it by itself; `events.log` notes it once per process.
+
+**Render** (Settings → Cover → Render) picks how the design is drawn: one of the modes the design brings (the
+same ship as a realistic render or in dots) or one that works with any design, redrawing what its overlay draws
+as letters (ASCII), a few colors with ordered dithering (Dither) or round dots (Dots), only over the drawing (the
+panel beside it stays sharp). Each design remembers its own choice (`[cover.render_by_design]`).
+
+An overlay that draws on its design's cover does not look for it: Etherm finds the cover's marker cells in the
+grid once per change of the grid (new output, scroll, resize, a clear, a write over its rows) and gives every
+overlay where it is (`CoverOn`, `CoverRect`, `CoverLayout`..., `cover/place.rs`).
+
+`etherm --check-design <name or folder> [--render mode] [--live design] [--output lines]` says what is wrong with one and draws it to PNG files without opening a
 window. How to write them, with every key and what a shader receives:
 [docs/etherm-designs.md](../../docs/etherm-designs.md). [`designs/ethereon`](designs/ethereon) is an example, and
 [`designs/mascot`](designs/mascot) a mascot that takes any sheet of sprites and
@@ -500,19 +589,19 @@ never the microphone): copy them to the folder above to use them.
 
 ### Preview
 
-Settings → Splash shows how a new window would look, and every change shows at once: dragging a slider,
+Settings → Cover shows how a new window would look, and every change shows at once: dragging a slider,
 moving over the options of a list (Esc goes back), effects, info lines. A video keeps playing while its
 style changes: only the style is redone, the file is not opened again.
 
 - **Choose an image or video** and **Choose a folder** open Windows' dialogs; dropping a file or a folder
-  on the window does the same. The options that would hide it (an animation, the splash off, a layout with
+  on the window does the same. The options that would hide it (an animation, the cover off, a layout with
   no image) go back to their default.
 - **Replay** (below the preview, and as a row) plays it from the start, like opening another window: the
   next engraving with athanor, the next file of a folder. It doesn't touch athanor's playlist.
 - Below the preview: the size of the window it shows and, if nothing would show, why.
-- **This tab** shows the terminal again.
+- **This tab** shows the terminal again. Settings opened with Ctrl+Shift+S starts here, with no preview.
 
-### The image (`[splash.media]`)
+### The image (`[cover.media]`)
 
 - **Source:** `source` is a PNG, JPEG, BMP, TIFF, ICO, HEIC or AVIF (whatever WIC can open), a GIF or
   animated WebP, a video (MP4, MOV, MKV, WebM, AVI, WMV: Media Foundation, decoded and scaled by the GPU),
@@ -529,21 +618,21 @@ style changes: only the style is redone, the file is not opened again.
   `color2`), `gray`, `levels` (few levels per channel). `dither`: Bayer 2, 4 and 8, noise (interleaved
   gradient noise: still in video) and error diffusion (Floyd–Steinberg, Atkinson, Sierra Lite, JJN,
   Stucki, Burkes). Then brightness, contrast, saturation, gamma, hue and invert.
-- **Effects** (`[[splash.effect]]`, in order, each with a strength): `crt`, `scanlines`, `chromatic`,
+- **Effects** (`[[cover.effect]]`, in order, each with a strength): `crt`, `scanlines`, `chromatic`,
   `glitch`, `vhs`, `grain`, `vignette`, `roll`, `bloom`, `edges`, `engrave`, `halftone`, `pixelate`,
   `posterize`, `sharpen`, `mirror`, `flip`, `rainbow`, `pulse`. The ones that move turn a still image
   into an animation.
 - **Animation:** `animate` (`always`, `once`, `off`), `speed`, and `fps` for generated animations.
 
 ```toml
-[splash]
+[cover]
 preset = "illusi0n"
 
-[splash.media]
+[cover.media]
 render = "octant"
 dither = "atkinson"
 
-[[splash.effect]]
+[[cover.effect]]
 name = "crt"
 strength = 0.4
 ```
@@ -554,12 +643,12 @@ ConPTY and the scrollback never see it move: it scrolls with the text, goes into
 `Clear-Host` erases it like any image, with no flicker. A thread per image decodes and styles the
 frames; if the whole loop fits in 96 MB (run-length packed), it is kept and later loops cost nothing
 but the upload. The clock only runs while the image is drawn: scrolled away, in a tab behind or with the
-window minimized, it stops and its thread sleeps after 1.5 s. The resident window redraws the splash
+window minimized, it stops and its thread sleeps after 1.5 s. The resident window redraws the cover
 every minute with the same image.
 
-### The info (`[splash.info]` and `[[splash.module]]`)
+### The info (`[cover.info]` and `[[cover.module]]`)
 
-Each `[[splash.module]]` is a line: `type`, and optionally `key`, `format`, `key_color` and
+Each `[[cover.module]]` is a line: `type`, and optionally `key`, `format`, `key_color` and
 `value_color` (`ansi:0`–`ansi:15`, `#rrggbb`, `fg`, `accent`... or `green`, `bright-blue`, `gray`).
 Empty `key` or `format` means the module's own; `key = " "` hides the key. A format takes the
 module's `{fields}`, `{#color}` to change color and `{#}` to go back. `{tree}` in a key becomes
@@ -594,9 +683,9 @@ module's `{fields}`, `{#color}` to change color and `{#}` to go back. `{tree}` i
 A line with no data (no battery, no git) is left out, like fastfetch. Percentages are green, yellow and
 red. Everything is read with direct calls (registry, `GlobalMemoryStatusEx`, `EnumDisplaySettingsW`,
 `GetSystemPowerStatus`...), no WMI and no processes: all modules together take a few milliseconds, on
-the splash's thread while the window is created.
+the cover's thread while the window is created.
 
-`[splash.info]` has the separator, a key width to line values up, the default colors, the boxes (`none`,
+`[cover.info]` has the separator, a key width to line values up, the default colors, the boxes (`none`,
 `single`, `round`, `double`, `heavy`, `dashed`, `ascii`; with or without sides; a fixed width; the title's
 position), the tree style and the bars (`bar_width`, `bar_chars`).
 
@@ -650,24 +739,37 @@ Ethereon → Etherm (stdin):
 
 | op | fields | |
 |---|---|---|
-| `open` | `id`, `shell` (powershell, cmd, wsl, gitbash; pwsh / null = Etherm's default profile; or any Etherm profile id), `cwd` (or null), `rect`, `visible` (default true), `focus` (default false), `parent` (HWND as a number; default the `--embed` one), `env` (extra environment variables for the shell, an object; Ethereon passes `ETHEREON_TERMINAL`) | new pane |
+| `open` | `id`, `shell` (powershell, cmd, wsl, gitbash; pwsh / null = Etherm's default profile; or any Etherm profile id), `cwd` (or null), `rect`, `visible` (default true), `focus` (default false), `parent` (HWND as a number; default the `--embed` one), `settings` (default false), `env` (extra environment variables for the shell, an object; Ethereon passes `ETHEREON_TERMINAL`) | new pane. With `settings`, a settings pane: like `etherm --settings`, Settings open from the first frame with Sample on and no cover; closing Settings (Esc, ×, Ctrl+,) hides the pane and sends `exit {code: 0}`, so Ethereon closes the tab. Unsaved changes are saved on `close` too |
 | `bounds` | `id`, `rect` | move / resize (several in one batch: only the last counts) |
 | `visible` | `id`, `visible` | show / hide (hidden panes keep reading but do not draw) |
 | `holes` | `id`, `rects` (parent client coordinates) | cut those rects out of the pane with `SetWindowRgn` so Ethereon's overlays show; `[]` = whole pane |
-| `focus` | `id` | keyboard focus (`SetFocus`) |
-| `blur` | | Ethereon took the focus: panes draw an unfocused cursor (except the one that has the keyboard focus again when it arrives; each pane also checks its focus every 250 ms and on each key) |
+| `focus` | `id` | keyboard focus (`SetFocus`), only while the parent window is the active one. A hidden pane takes it when it is shown, unless another `focus`, a `blur`, hiding or closing it comes first |
+| `blur` | | Ethereon took the focus: panes draw an unfocused cursor (except the one that has the keyboard focus again when it arrives; each pane also checks its focus every 250 ms and on each key). A hidden pane waiting for focus stops waiting |
 | `input` | `id`, `text` | text to the shell, as is |
 | `keys` | `chords` | Ethereon's shortcuts: forwarded as `key` instead of handled |
 | `close` | `id` | kill the session, destroy the pane |
 | `reparent` | `id`, `parent`, `rect`, `visible` (default true) | move the pane to another Ethereon window with its session, scrollback and atlas; holes are reset; answers `ready` again |
-| `quit` | | close everything and exit (stdin EOF too) |
+| `detach` | `pipe`, `owner` | Ethereon is about to update: create `\\.\pipe\<pipe>.ops` (ops in) and `<pipe>.ev` (events out), answer `detached {pipe, pid}`, and from then on losing stdin/stdout does not close the host |
+| `attach` | | the update failed: back to stdin only |
+| `quit` | | close everything and exit (stdin EOF too, unless detached) |
 
 Etherm → Ethereon (stdout): `hello {version}`, `ready {id, hwnd}` (pane created and drawn once,
 also after `reparent`), `shell {id, pid}` (the pane's shell process started: Ethereon asks before
 closing a pane with something running in it), `title {id, title}` (OSC 0/2, only when it changes), `cwd {id, path}`
 (OSC 7 / 9;9), `focus {id}` (the pane got focus by a click or Windows restoring it; not after a
 `focus` op), `key {id, chord}`, `bell {id}`, `exit {id, code}` (signed, like `%errorlevel%`; the
-pane stays with a message until `close`), `error {id?, message}`.
+pane stays with a message until `close`), `error {id?, message}`, `detached {pipe, pid}`,
+`panes {panes: [{id, cwd?, title?, exited?}]}` (after `hello`, to the Ethereon that connected
+through the pipes; then a `shell` for each pane still running).
+
+**Updates without cutting the shells** (`src/detach.rs`): before installing, Ethereon sends
+`detach`; the installer closes Ethereon, the pane windows go with it and the sessions keep running
+(Claude Code and anything else inside). The updated Ethereon connects to both pipes (only a process
+whose image is `owner` is accepted; it checks the server pid), gets `hello` and `panes`, and puts
+each pane back in its tab with `reparent`. From then on the pipes are the host's stdin/stdout. If
+nobody connects within 30 minutes the host quits. New panes open in a new host (the installed
+version); the old one quits when its last pane closes. Test: `cargo run -p etherm --example
+detachtest -- <folder>`.
 
 Chords use Ethereon's format (`Ctrl+Shift+T`, `Ctrl+,`, `Ctrl+=`, `Ctrl+Tab`, `Win+…`) or
 Etherm's (`ctrl+shift+t`, `ctrl+comma`), case-insensitive and exact (Ctrl+T is not Ctrl+Shift+T).
@@ -683,10 +785,12 @@ is lost meanwhile.
 
 All panes share one Direct3D device (created when the host starts, on the graphics card unless
 `[startup] gpu = "warp"`) and the glyph atlas of panes with the same font and scale. A pane
-never comes to the front or activates anything: focus only with `SetFocus` on `focus` or a click.
+never comes to the front or activates anything: focus only with `SetFocus` on `focus` or a click,
+and `focus` does nothing unless Ethereon's window is the active window of the input queue the panes
+share with it (`SetFocus` would activate it otherwise).
 Panes present without waiting for vblank (DWM still composes once per refresh), so several panes
 drawing in the same tick do not wait for each other. DPI follows the parent window: checked on
-every `bounds`, `reparent`, `WM_DPICHANGED_AFTERPARENT` and every 250 ms.
+every `bounds` (before moving the pane, so the grid reflows once), `reparent` and every 250 ms.
 
 Test without Ethereon (two plain test windows at the bottom of the z-order, captures with
 `PrintWindow` as PNG and an event log in the folder):
@@ -708,6 +812,7 @@ waits for the graphics card's device); `reparent` → `ready` 7–9 ms, also for
 | `embed.rs` | `--embed`: the host, its protocol, panes as child windows of Ethereon, holes, forwarded keys, reparent and orphans |
 | `keys.rs` | Shortcuts: `Action`, the default keymap and running an action |
 | `search.rs`, `select.rs`, `paste.rs`, `bell.rs` | Search bar (literal or regex), mouse selection and copy, paste and its warnings, the bell and output events (triggers, long commands) |
+| `dragdrop.rs` | Drag and drop: each window's OLE drop target, what is dragged (files, text, links), the shell in front (from the process tree) and how each shell quotes a path |
 | `links.rs` | Links under the mouse: OSC 8, URLs, link rules and paths; opening them safely |
 | `hints.rs` | Hints mode (patterns, labels) and the modal layer: hints and a paste waiting for Enter |
 | `chrome.rs` | Title bar, tabs and the terminal panel: layout, colors, drawing (as quads) and what is under the mouse |
@@ -726,19 +831,19 @@ waits for the graphics card's device); `reparent` → `ready` 7–9 ms, also for
 | `input.rs` | Keys and mouse -> VT sequences |
 | `config/` | `etherm.toml`: the registry of settings (`schema.rs`, one file per area in `sections/`), reading and surgical writing (`file.rs`), the same settings as JSON (`json.rs`: `etherm.json`, its schema, copy and paste), presets (`presets.rs`: modern, athanor's, Ethereon's Neovim terminal, the old athanor look, Dark+) and color schemes (`schemes.rs`, `schemes_gen.rs` from `scripts/gen-schemes.py`) |
 | `shell/` | What Etherm hands PowerShell: `etherm.ps1` from `[psreadline]` (`psreadline.rs`, `recipes.rs`), the oh-my-posh copy and its preview (`prompt.rs`), the profile block (`hook.rs`), the settings sample (`sample.rs`) and the reapply chord (`mod.rs`); the PowerShell parts are in `apps/etherm/shell/` |
-| `splash/` | The splash (see [Splash](#splash)): athanor's, native (`athanor.rs`, a port of `~/.config/athanor/splash.ps1` that produces the same VT bytes); the configurable one (`fetch.rs`: presets, layout, boxes and trees) with its info lines (`info.rs`); live images (`live.rs`); image styles (`style.rs`); files and video (`media.rs`: WIC and Media Foundation); generated animations (`gen.rs`); designs (`design.rs`: the JSON; `anim.rs`: their image shaders; `overlay.rs`: the shaders over the terminal; `audio.rs`: what they hear; `fx.rs`: what both share; `check.rs`: `--check-design`); the settings' preview, which restyles the image without restarting it (`preview.rs`) |
-| `sysinfo.rs` | The splash's system data with direct Win32 calls (registry, memory, disk, uptime, the shell's file version) |
+| `cover/` | The cover (see [Cover](#cover)): athanor's, native (`athanor.rs`, a port of `~/.config/athanor/splash.ps1` that produces the same VT bytes); the configurable one (`fetch.rs`: presets, layout, boxes and trees) with its info lines (`info.rs`); live images (`live.rs`); image styles (`style.rs`); files and video (`media.rs`: WIC and Media Foundation); generated animations (`gen.rs`); designs (`design.rs`: the JSON; `anim.rs`: their image shaders; `overlay.rs`: the shaders over the terminal; `audio.rs`: what they hear; `fx.rs`: what both share; `check.rs`: `--check-design`); the settings' preview, which restyles the image without restarting it (`preview.rs`) |
+| `sysinfo.rs` | The cover's system data with direct Win32 calls (registry, memory, disk, uptime, the shell's file version) |
 
-With PowerShell and a splash, Etherm builds the splash on a thread while the window is created
+With PowerShell and a cover, Etherm builds the cover on a thread while the window is created
 (about 3 ms in a debug build: 1 ms of system data, 1 ms of files, 0.5 ms to render), feeds it into the
 grid before starting the shell and leaves the cursor below the engraving; ConPTY inherits that position
 (`PSEUDOCONSOLE_INHERIT_CURSOR`, which `portable-pty` already passes). The profile skips its own
 `Clear-Host` and greeting under `TERM_PROGRAM=Etherm`; `theme` still redraws it with `splash.ps1`. Both
 share `splash-seen.txt`, so the engravings keep cycling as a playlist (a resident Etherm keeps the engraving it
-picked when it redraws the splash every minute). A shell with no
+picked when it redraws the cover every minute). A shell with no
 folder of its own starts in `$HOME`; `[startup] start_dir = "desktop-if-home"` makes it `~\Desktop`.
 
-`[startup] splash = "off"` (Settings → Startup & hotkey → Splash) leaves it out: the prompt starts at
+`[startup] cover = "off"` (Settings → Startup & hotkey → Cover) leaves it out: the prompt starts at
 the top. `[startup] load_time = true` ("Startup time") makes PowerShell tabs print, before the first
 prompt and in gray, `Loading PowerShell and profiles took 640ms (720ms in total).`, like PowerShell's
 own message (which `-NoLogo` hides): the first number counts from the shell process's start, the
@@ -753,7 +858,7 @@ at most once per monitor refresh while output streams (a high-resolution waitabl
 keystroke echo is drawn immediately.
 
 `build.rs` embeds the icon and manifest and copies Windows Terminal's ConPTY (`conpty.dll`,
-`OpenConsole.exe`, from `apps/desktop/src-tauri/conpty`) next to the exe: Windows' own ConPTY drops Sixel.
+`OpenConsole.exe`, from `apps/ethereon/src-tauri/conpty`) next to the exe: Windows' own ConPTY drops Sixel.
 
 ## Debugging
 
@@ -763,13 +868,17 @@ keystroke echo is drawn immediately.
 z-order, and errors go to stderr instead of a dialog, so it never takes focus or covers anything. It also leaves
 the engraving playlist (`splash-seen.txt`) alone, in Etherm and in `splash.ps1`. Capture
 it with `PrintWindow(hwnd, PW_RENDERFULLCONTENT)`, which works for covered windows.
+`WM_TEST` (`WM_APP + 20`) with `wParam = 8` simulates a drop without the mouse: it reads the file named
+by `ETHERM_TEST_DROP` (lines `file:<path>` or `text:<text>`), builds the same data object Explorer drags
+(the folder's, through `BHID_DataObject`) and calls the window's registered drop target (`lParam`: 0
+enter and drop, 1 enter only, 2 leave).
 
 ## Startup (December 2026, release, medians)
 
 On the user's desktop (i5-12600KF, RTX 5070, 143 Hz, the real profile), from `CreateProcess` or
 from the hotkey message:
 
-| | First frame | Splash on screen | Prompt on screen | Prompt + key echoed |
+| | First frame | Cover on screen | Prompt on screen | Prompt + key echoed |
 |---|---|---|---|---|
 | Windows Terminal + pwsh (lower bounds) | 438 ms | 1231 ms | 1436 ms | 1456 ms |
 | Etherm | 58 ms | 58 ms | 692 ms | 725 ms |
@@ -798,15 +907,14 @@ What to try before deciding whether to continue:
 
 1. Open it from the Start menu (`Etherm`) or Win+R `etherm`, use it a day as the main PowerShell.
 2. Typing feel (latency) compared with Windows Terminal.
-3. The splash, the prompt, `theme umber` and back (Etherm should reload by itself).
+3. The cover, the prompt, `theme umber` and back (Etherm should reload by itself).
 4. Selection, copy/paste, right click, Ctrl click on a link, Ctrl Shift F search, zoom.
 5. `etherm bash`, `etherm wsl` with `vim` / `htop` (mouse, alternate screen, resizing).
 6. `etherm --resident`, then Ctrl+Alt+T from anywhere (a new window each time); Ctrl+Up / Ctrl+Down between prompts.
 7. Anything that looks different from Windows Terminal.
 
 Known gaps: splits, the agent's terminals from Ethereon (SSH hosts from the vault),
-IME composition window position, accessibility (UI Automation), the splash image breaks into stripes
-when narrowing the window (text reflow), SGR 21 (double underline in xterm; `alacritty_terminal` ignores
+IME composition window position, accessibility (UI Automation), SGR 21 (double underline in xterm; `alacritty_terminal` ignores
 it), the shell-integration marks need the shell to send OSC 133 (oh-my-posh does; plain cmd and bash
 without a prompt hook don't). Inherited from
 Windows Terminal's ConPTY (needed for Sixel): Python 3.12's REPL overwrites a line at the bottom row,

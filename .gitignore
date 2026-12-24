@@ -1,4 +1,7 @@
 node_modules/
 dist/
 target/
-apps/desktop/src-tauri/gen/
+.claude/worktrees/
+# Pruebas de agujeros de seguridad que pueden seguir abiertos (el repo es publico).
+crates/ethereon-core/tests/local_*.rs
+apps/ethereon/src-tauri/gen/

@@ -1,7 +1,8 @@
-name: Escritorio
+name: Ethereon
 
-# - En cada push y PR que toque algo de escritorio: tests de Rust y chequeo de tipos.
-# - Al etiquetar vX.Y.Z: compila el instalador de Windows, lo firma y lo publica en el
+# - En cada push y PR que toque algo de Ethereon: tests de Rust, chequeo de tipos y las pruebas
+#   de aceptacion (contra contenedores SSH de verdad, en Linux: ahi hay Docker).
+# - Al etiquetar vX.Y.Z: lo mismo, y si todo pasa compila el instalador de Windows, lo firma y lo publica en el
 #   Release de esa version junto con latest.json (lo que consultan las apps instaladas).
 #   El instalador trae Etherm (etherm.exe al lado de ethereon.exe); Etherm solo, con sus tags
 #   etherm-vX.Y.Z, sale de etherm.yml. `v*` no agarra `etherm-v*` (el patron es desde el principio).
@@ -9,14 +10,17 @@ name: Escritorio
 #     git tag v0.2.0
 #     git push origin v0.2.0
 #
-# Los filtros de carpetas no aplican a los tags: un tag v* siempre compila. Las pruebas
-# de aceptacion (contenedores SSH) no corren aca: necesitan Docker con Linux.
+# Los filtros de carpetas no aplican a los tags: un tag v* siempre compila. El tag corre sus
+# propios tests y no confia en los de main: los dos pushes llegan juntos y corren a la vez.
+# Las acciones van fijadas a un commit y no a una etiqueta: el que hace el instalador tiene la clave de
+# firma, y una etiqueta la puede mover quien controle esa accion. Para subir una, cambiar el commit y
+# la version del comentario (en los tres workflows).
 on:
   push:
     branches: [main]
     tags: ['v*']
     paths:
-      - 'apps/desktop/**'
+      - 'apps/ethereon/**'
       - 'crates/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
@@ -26,7 +30,7 @@ on:
       - '.github/scripts/release.sh'
   pull_request:
     paths:
-      - 'apps/desktop/**'
+      - 'apps/ethereon/**'
       - 'crates/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
@@ -44,23 +48,48 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  aceptacion:
+    name: Pruebas de aceptacion
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: .
+          key: aceptacion
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Contenedores SSH
+        run: bash crates/ethereon-core/tests/ssh-fixture/up.sh "$RUNNER_TEMP/fixture"
+
+      - name: Pruebas
+        run: ETHEREON_TEST_KEY="$RUNNER_TEMP/fixture/key" cargo test -p ethereon-core --test acceptance -- --ignored --nocapture
+
   build:
     name: Tests y build
+    # Un tag no publica nada si fallan.
+    needs: aceptacion
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       # Los tags solo pueden leer la cache de main: por eso main la deja con lo de
       # release ya compilado (ver "Calentar cache") y el tag compila solo Ethereon.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # Workspace de Cargo en la raiz: target/ queda ahi.
           workspaces: .
@@ -70,18 +99,23 @@ jobs:
 
       - run: npm ci
 
-      # En los tags no se repiten: ya corrieron con el push a main.
       - name: Chequeo de tipos
-        if: "!startsWith(github.ref, 'refs/tags/')"
-        run: npm run check -w @ethereon/desktop
+        run: npm run check -w @ethereon/app
+
+      - name: Tests de la interfaz
+        run: npm test -w @ethereon/app
 
       - name: Tests de Rust
-        if: "!startsWith(github.ref, 'refs/tags/')"
         run: cargo test -p ethereon -p ethereon-core
+
+      # El instalador lo trae. En main los corre etherm.yml.
+      - name: Tests de Etherm
+        if: startsWith(github.ref, 'refs/tags/')
+        run: cargo test -p etherm
 
       - name: Calentar cache de release
         if: github.ref == 'refs/heads/main'
-        working-directory: apps/desktop
+        working-directory: apps/ethereon
         run: |
           cargo build -p etherm --release
           npx tauri build --no-bundle
@@ -106,7 +140,7 @@ jobs:
       - name: Instalador
         if: steps.version.outputs.version
         shell: bash
-        working-directory: apps/desktop
+        working-directory: apps/ethereon
         env:
           # Clave privada de las actualizaciones (Settings > Secrets > Actions). Sin ella
           # el instalador sale igual, pero las apps instaladas no se pueden actualizar solas.

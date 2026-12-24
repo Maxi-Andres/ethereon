@@ -1,7 +1,7 @@
 name: Etherm
 
-# - En cada push a main y PR que toque Etherm: sus tests (`cargo test -p etherm`, que no estan en el
-#   `cargo test` de la raiz ni en desktop.yml).
+# - En cada push a main y PR que toque Etherm: sus tests y los del servicio de los covers online (`cargo
+#   test -p etherm -p etherm-online`, que no estan en el `cargo test` de la raiz ni en desktop.yml).
 # - Al etiquetar etherm-vX.Y.Z: compila Etherm y publica en el Release de ese tag su instalador
 #   (Etherm-X.Y.Z-setup.exe, apps/etherm/installer/etherm.nsi) y un zip portable. Ese Release nunca
 #   queda como "latest" del repo (release.sh): las Ethereon instaladas buscan su actualizacion en
@@ -19,15 +19,19 @@ on:
     tags: ['etherm-v*']
     paths:
       - 'apps/etherm/**'
-      - 'apps/desktop/src-tauri/conpty/**'
+      - 'services/online/**'
+      - 'apps/ethereon/src-tauri/conpty/**'
       - 'Cargo.toml'
+      - 'Cargo.lock'
       - '.github/workflows/etherm.yml'
       - '.github/scripts/release.sh'
   pull_request:
     paths:
       - 'apps/etherm/**'
-      - 'apps/desktop/src-tauri/conpty/**'
+      - 'services/online/**'
+      - 'apps/ethereon/src-tauri/conpty/**'
       - 'Cargo.toml'
+      - 'Cargo.lock'
       - '.github/workflows/etherm.yml'
       - '.github/scripts/release.sh'
   workflow_dispatch:
@@ -45,19 +49,19 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       # Los tags solo pueden leer la cache de main (ver desktop.yml).
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: .
           key: etherm-solo
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Tests
-        run: cargo test -p etherm
+        run: cargo test -p etherm -p etherm-online
 
       - name: Version desde el tag
         if: startsWith(github.ref, 'refs/tags/etherm-v')
@@ -88,8 +92,8 @@ jobs:
         run: |
           $V = '${{ steps.version.outputs.version }}'
           $D = (New-Item -ItemType Directory -Force dist\Etherm).FullName
-          Copy-Item target\release\etherm.exe, apps\desktop\src-tauri\conpty\conpty.dll, apps\desktop\src-tauri\conpty\OpenConsole.exe $D
-          Copy-Item apps\desktop\src-tauri\conpty\LICENSE "$D\conpty-LICENSE.txt"
+          Copy-Item target\release\etherm.exe, apps\ethereon\src-tauri\conpty\conpty.dll, apps\ethereon\src-tauri\conpty\OpenConsole.exe $D
+          Copy-Item apps\ethereon\src-tauri\conpty\LICENSE "$D\conpty-LICENSE.txt"
 
           # makensis: el de la imagen si esta, si no NSIS de Chocolatey.
           $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source

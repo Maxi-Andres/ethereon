@@ -56,7 +56,7 @@ pub fn timed(shell: &mut Shell, since: std::time::SystemTime) {
         let a = a.trim_start_matches(['-', '/']);
         ["c", "command", "f", "file", "e", "ec", "encodedcommand", "noexit"].contains(&a)
     });
-    if crate::splash::is_powershell(&shell.name) && !runs {
+    if crate::cover::is_powershell(&shell.name) && !runs {
         shell.load_from = since.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_millis() as u64);
     }
 }
@@ -274,7 +274,7 @@ struct Inner {
     child: Mutex<Option<Box<dyn Child + Send + Sync>>>,
     size: Mutex<PtySize>,
     closed: AtomicBool,
-    /// Los bytes previos (el splash) ya estan en la grilla.
+    /// Los bytes previos (el cover) ya estan en la grilla.
     pre_done: (Mutex<bool>, Condvar),
 }
 
@@ -284,8 +284,40 @@ pub struct Wake {
     pub exit: Box<dyn Fn(u32) + Send>,
 }
 
-/// Bytes que entran en la grilla antes que la shell (el splash), cuando esten listos.
-pub type Pre = Box<dyn FnOnce() -> Option<Vec<u8>> + Send>;
+/// Bytes que entran en la grilla antes que la shell (el cover): `first` los trae cuando esten
+/// listos, armados para el tamaño con que se abrio la pestaña; `again` los arma para otro (la
+/// grilla cambio mientras tanto).
+pub struct Pre {
+    pub first: Box<dyn FnOnce() -> Option<Vec<u8>> + Send>,
+    pub again: Box<dyn Fn(u16, u16) -> Option<Vec<u8>> + Send>,
+}
+
+/// Cuanto espera la shell por el cover. Uno normal tarda milisegundos; uno que se quedo esperando algo
+/// (un disco de red que no contesta, un dato del sistema que no llega) no puede dejar la pestaña sin shell.
+const COVER_MAX: std::time::Duration = std::time::Duration::from_secs(5);
+
+impl Pre {
+    /// El cover de `recipe`, que ya se empezo a armar (`pending`) para el tamaño de la pestaña.
+    pub fn new(recipe: &Arc<crate::cover::fetch::Recipe>, pending: crate::cover::Pending) -> Pre {
+        let r = recipe.clone();
+        Pre::within(pending, COVER_MAX, move |c, w| r.build(c, w))
+    }
+
+    /// Si `pending` no esta en `max`, la pestaña arranca sin cover (y no se arma otra vez: se
+    /// quedaria esperando lo mismo).
+    fn within(pending: crate::cover::Pending, max: std::time::Duration, build: impl Fn(u16, u16) -> Option<Vec<u8>> + Send + 'static) -> Pre {
+        let late = Arc::new(AtomicBool::new(false));
+        let gave_up = late.clone();
+        let first = move || {
+            pending.wait_for(max).unwrap_or_else(|_| {
+                late.store(true, Ordering::Release);
+                crate::events::note(&format!("cover: not ready after {} s, the shell started without it", max.as_secs()));
+                None
+            })
+        };
+        Pre { first: Box::new(first), again: Box::new(move |c, r| if gave_up.load(Ordering::Acquire) { None } else { build(c, r) }) }
+    }
+}
 
 /// Codigo de salida con el que avisa `exit` si la shell no pudo arrancar.
 pub const SPAWN_FAILED: u32 = u32::MAX;
@@ -306,20 +338,36 @@ pub fn spawn(shell: &Shell, cwd: Option<&Path>, cols: u16, rows: u16, emu: Arc<M
     let painting = Arc::new(AtomicI64::new(0));
     let (inner2, got, paint, shell, cwd) = (inner.clone(), received.clone(), painting.clone(), shell.clone(), cwd.map(Path::to_path_buf));
     let started = std::thread::Builder::new().name("pty-spawn".into()).spawn(move || {
+        let mut covered = false;
         if let Some(pre) = pre {
-            if let Some(bytes) = pre() {
-                crate::trace::mark("splash-ready");
-                let mut e = emu.lock().unwrap();
-                e.feed(&bytes);
-                // Se armo para el tamaño con que se abrio: si la ventana ya cambio, se arma de nuevo.
-                e.mark_splash(cols as usize, rows as usize);
+            use alacritty_terminal::grid::Dimensions;
+            let (mut e, bytes, size) = fit_pre(&emu, pre, (cols as usize, rows as usize));
+            if let Some(bytes) = bytes {
+                covered = true;
+                crate::trace::mark("cover-ready");
+                put_pre(&mut e, &bytes, size);
                 crate::trace::fed(&e.term);
+                // Para volver a dibujarlo despues de un clear (`[cover] keep_on_clear`).
+                e.keep_cover(bytes, size.0, size.1);
+                // Cambio otra vez (mas de tres seguidas): el guardado se rehace para el de ahora.
+                let now = (e.term.columns(), e.term.screen_lines());
+                drop(e);
+                if now != size {
+                    if let Some(r) = crate::emu::refit_cover(&emu, now.0, now.1) {
+                        r.run();
+                    }
+                }
             }
         }
         {
             let (m, cv) = &inner2.pre_done;
             *m.lock().unwrap() = true;
             cv.notify_all();
+        }
+        // Que la ventana lo dibuje ya, sin esperar el primer byte de la shell (ConPTY y el proceso
+        // tardan decenas de milisegundos mas).
+        if covered {
+            (wake.output)();
         }
         let exit = wake.exit;
         if let Err(e) = open(&shell, cwd.as_deref(), &inner2, emu, got, paint, rx, wake.output) {
@@ -344,6 +392,46 @@ pub fn spawn(shell: &Shell, cwd: Option<&Path>, cols: u16, rows: u16, emu: Arc<M
     Pty { inner, tx, received, painting }
 }
 
+/// El cover de `pre` para la grilla de `emu` como esta ahora, con `emu` bloqueado para meterlo sin
+/// que cambie en el medio, y el tamaño para el que se armo. `size`: para el que se empezo a armar.
+///
+/// La grilla pudo cambiar de tamaño mientras se armaba (un panel de Ethereon que se acomoda, una
+/// ventana que abrio maximizada): se arma otra vez para el de ahora (hasta tres veces). Si no, las
+/// filas de un cover mas ancho que la grilla se parten al entrar (el panel cae sobre el dibujo y las
+/// celdas marca del overlay quedan corridas), y uno que no entraba en el tamaño de antes no sale nunca.
+fn fit_pre(emu: &Mutex<Emu>, pre: Pre, mut size: (usize, usize)) -> (std::sync::MutexGuard<'_, Emu>, Option<Vec<u8>>, (usize, usize)) {
+    use alacritty_terminal::grid::Dimensions;
+    let mut bytes = (pre.first)();
+    let mut e = emu.lock().unwrap();
+    for _ in 0..3 {
+        let now = (e.term.columns(), e.term.screen_lines());
+        if now == size {
+            break;
+        }
+        drop(e);
+        size = now;
+        bytes = (pre.again)(now.0.min(u16::MAX as usize) as u16, now.1.min(u16::MAX as usize) as u16);
+        e = emu.lock().unwrap();
+    }
+    (e, bytes, size)
+}
+
+/// Mete el cover (armado para `size`) en la grilla todavia vacia de `e`. Si la grilla ya es de otro
+/// tamaño (cambio mas de tres veces mientras se armaba, ver `fit_pre`), entra en una de `size` y
+/// despues pasa al de ahora como cualquier cambio de tamaño, sin partir sus filas (`Emu::resize`).
+fn put_pre(e: &mut Emu, bytes: &[u8], size: (usize, usize)) {
+    use alacritty_terminal::grid::Dimensions;
+    let now = (e.term.columns(), e.term.screen_lines());
+    if now != size {
+        e.resize(size.0, size.1);
+    }
+    e.feed(bytes);
+    e.mark_cover();
+    if now != size {
+        e.resize(now.0, now.1);
+    }
+}
+
 /// Por que no arranco la ultima shell que fallo (para el mensaje de la pestaña).
 pub static ERROR: Mutex<Option<String>> = Mutex::new(None);
 
@@ -361,7 +449,7 @@ fn open(shell: &Shell, cwd: Option<&Path>, inner: &Inner, emu: Arc<Mutex<Emu>>, 
     if let Some(dir) = cwd.map(Path::to_path_buf).filter(|d| d.is_dir()).or(home) {
         cmd.cwd(dir);
     }
-    // El perfil de PowerShell y el splash de athanor eligen tema e imagen con esto.
+    // El perfil de PowerShell y el cover de athanor eligen tema e imagen con esto.
     cmd.env("TERM_PROGRAM", "Etherm");
     cmd.env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"));
     cmd.env("COLORTERM", "truecolor");
@@ -468,6 +556,11 @@ pub fn full_speed(pid: u32) {
 
 impl Pty {
     /// Espera (hasta `ms`) a que los bytes previos esten en la grilla.
+    /// El cover ya entro en la grilla (o no habia).
+    pub fn pre_ready(&self) -> bool {
+        *self.inner.pre_done.0.lock().unwrap()
+    }
+
     pub fn wait_pre(&self, ms: u64) {
         let (m, cv) = &self.inner.pre_done;
         let g = m.lock().unwrap();
@@ -500,6 +593,11 @@ impl Pty {
             }
             None
         }
+    }
+
+    /// El proceso de la shell, si ya arranco (soltar archivos mira que corre adentro, dragdrop.rs).
+    pub fn pid(&self) -> Option<u32> {
+        self.inner.child.lock().unwrap().as_ref().and_then(|c| c.process_id())
     }
 
     /// Cierra la consola: el lector recibe fin de archivo y termina.
@@ -586,5 +684,77 @@ mod paint_tests {
         assert_eq!(paint_edge(b"\x1b[?25lx\x1b[?25h"), Some(false));
         assert_eq!(paint_edge(b"\x1b[?25h\x1b[?25l\x1b[42;3H"), Some(true));
         assert_eq!(paint_edge(b"hello"), None);
+    }
+}
+
+#[cfg(test)]
+mod pre_tests {
+    use super::*;
+    use crate::emu::{Listener, Shared};
+    use alacritty_terminal::grid::Dimensions;
+    use alacritty_terminal::index::{Column, Line};
+
+    fn emu(cols: usize, rows: usize) -> Mutex<Emu> {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let shared = Arc::new(Shared::new(crate::config::load().1.palette));
+        Mutex::new(Emu::new(cols, rows, Listener { tx, shared }))
+    }
+
+    fn pre(first: &str) -> Pre {
+        let first = first.as_bytes().to_vec();
+        Pre { first: Box::new(move || Some(first)), again: Box::new(|c, r| Some(format!("{c}x{r}").into_bytes())) }
+    }
+
+    /// El cover se empezo a armar para 120x40 y la grilla ya es otra (Ethereon acomodo el panel,
+    /// o lo abrio oculto en 0x0): se arma para la de ahora, tambien si el primero no entraba.
+    #[test]
+    fn a_cover_is_built_for_the_grid_it_goes_into() {
+        let e = emu(60, 40);
+        let (_g, bytes, size) = fit_pre(&e, pre("120x40"), (120, 40));
+        assert_eq!((bytes.unwrap(), size), (b"60x40".to_vec(), (60, 40)));
+        let e = emu(120, 40);
+        let none = Pre { first: Box::new(|| None), again: Box::new(|c, r| Some(format!("{c}x{r}").into_bytes())) };
+        let (_g, bytes, size) = fit_pre(&e, none, (2, 1));
+        assert_eq!((bytes.unwrap(), size), (b"120x40".to_vec(), (120, 40)));
+        // Mismo tamaño: el que ya estaba.
+        let e = emu(120, 40);
+        let (_g, bytes, _) = fit_pre(&e, pre("first"), (120, 40));
+        assert_eq!(bytes.unwrap(), b"first");
+    }
+
+    /// Un cover que no termina de armarse no deja a la pestaña sin shell, y no se vuelve a pedir aunque
+    /// la grilla haya cambiado. Uno que se cae armandose no hace esperar.
+    #[test]
+    fn a_cover_that_never_ends_is_left_out() {
+        use crate::cover::Pending;
+        use std::time::{Duration, Instant};
+        let (hold, held) = std::sync::mpsc::channel::<()>();
+        let stuck = Pending::build(move || {
+            let _ = held.recv();
+            None
+        });
+        let e = emu(60, 40);
+        let (_g, bytes, _) = fit_pre(&e, Pre::within(stuck, Duration::from_millis(50), |_, _| panic!("asked again")), (120, 40));
+        assert_eq!(bytes, None);
+        drop(hold);
+        let began = Instant::now();
+        let dead = Pending::build(|| panic!("test: the cover thread dies"));
+        assert_eq!(dead.wait_for(Duration::from_secs(20)), Ok(None));
+        assert!(began.elapsed() < Duration::from_secs(10));
+        assert_eq!(Pending::build(|| Some(b"x".to_vec())).wait_for(Duration::from_secs(20)), Ok(Some(b"x".to_vec())));
+    }
+
+    /// Armado para otro tamaño igual (la grilla cambio muchas veces): entra entero y se corta en el
+    /// borde, sin partir sus filas; ensanchando vuelve.
+    #[test]
+    fn a_cover_for_another_size_goes_in_whole() {
+        let e = emu(30, 10);
+        let mut g = e.lock().unwrap();
+        put_pre(&mut g, b"\x1b[1;1HART\x1b[1;28Hpanel\x1b[4;1H", (40, 10));
+        let row = |g: &Emu, l: i32| (0..g.term.columns()).map(|c| g.term.grid()[Line(l)][Column(c)].c).collect::<String>().trim_end().to_string();
+        assert_eq!((row(&g, 0), row(&g, 1)), (format!("ART{}pan", " ".repeat(24)), String::new()));
+        assert_eq!(g.term.grid().cursor.point.line.0, 3);
+        g.resize(40, 10);
+        assert_eq!(row(&g, 0), format!("ART{}panel", " ".repeat(24)));
     }
 }

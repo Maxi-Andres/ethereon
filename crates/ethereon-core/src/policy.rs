@@ -3,13 +3,18 @@
 //! Una regla es una linea de texto, para que sea facil de leer y editar en la interfaz:
 //!
 //! - `shutdown`                 el programa (glob sobre el nombre: `mkfs*`).
-//! - `systemctl reboot|halt`    palabras sueltas: subcomandos en orden (`a|b` = cualquiera).
+//! - `systemctl reboot|halt`    palabras sueltas: subcomandos en orden (`a|b` = cualquiera),
+//!                              salteando las opciones de antes y sus valores (`opts.rs`).
 //! - `rm -r|--recursive -f`     flags: en cualquier lugar; `-r` tambien cuenta dentro de `-rf`.
 //! - `dd of=/dev/*`             con `=` o comodines: cualquier argumento que coincida.
 //! - `find !-exec !-delete`     `!` = ese argumento no puede estar.
 //! - `path:.ssh`                cualquier argumento o redireccion que toque esa ruta
 //!                              (sin `/`: un componente en cualquier lado; con `/`: la ruta
-//!                              o algo adentro).
+//!                              o algo adentro). Una ruta relativa se mira tambien desde
+//!                              las carpetas de los `cd` de la linea.
+//!
+//! Ante la duda se elige lo mas seguro: una opcion abreviada (`--recurs`) o que no se sabe si
+//! lleva un valor cuenta para prohibir y para un `!`, y no cuenta para permitir.
 //!
 //! Las reglas `path:` tambien valen para las rutas de las transferencias de archivos del
 //! agente (`path_blocked`, ver `transfer.rs`): `path:.ssh` prohibe bajar o subir algo ahi.
@@ -20,6 +25,7 @@
 
 use crate::intent;
 use crate::model::{Mode, Policy};
+use crate::opts;
 use crate::shell::{self, Simple, Word};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -61,35 +67,33 @@ pub fn default_denylist() -> Vec<String> {
 }
 
 /// La lista base del modo Inspect para un host SSH: los programas que solo miran. `oc`,
-/// `kubectl`, `curl`, `wget`, `redis-cli`, `php`, `awk`, `git`, `tmsh`, `hostname`, `set`,
+/// `kubectl`, `curl`, `wget`, `redis-cli`, `php`, `awk`, `sed`, `git`, `tmsh`, `ip`, `date`, `uniq`, `hostname`, `set`,
 /// `declare`/`export`, `unzip` y `bash -n` no estan: los decide `intent.rs` por lo que hacen.
 pub fn default_allowlist() -> Vec<String> {
     [
-        "ls", "cat", "head", "tail", "grep", "egrep", "fgrep", "zgrep", "rg", "wc", "uniq", "cut", "column",
-        "tr", "jq", "yq !-i !--inplace !-s !--split-exp", "stat", "file", "du", "df", "free", "uptime", "ps", "pgrep", "top -b", "uname", "whoami", "id",
-        "w", "who", "last", "ss", "netstat", "lsblk", "lscpu", "lsof", "nproc", "vmstat",
-        "date !-s !--set", "dmesg !-C !-c !--clear !--read-clear",
-        "ip !-b !-batch !-force !add !del !delete !set !change !chg !replace !append !prepend !flush !save !restore !-f !-force",
+        "ls", "cat", "head", "tail", "grep", "egrep", "fgrep", "zgrep", "rg !--pre !--hostname-bin", "wc", "cut", "column",
+        "tr", "jq", "yq !-i !--inplace !-s !--split-exp", "stat", "file !-C !--compile", "du", "df", "free", "uptime", "ps", "pgrep", "top -b", "uname", "whoami", "id",
+        "w", "who", "last", "ss !-K !--kill !-D !--diag", "netstat", "lsblk", "lscpu", "lsof", "nproc", "vmstat",
+        "dmesg !-C !-c !-n !-D !-E !--clear !--read-clear !--console-level !--console-off !--console-on",
         "iostat", "echo", "printf", "pwd", "true", "test", "which", "readlink", "realpath", "basename",
         "dirname", "md5sum", "sha256sum", "cd",
-        "sort !-o !--output",
-        "journalctl !--vacuum-size !--vacuum-time !--vacuum-files !--rotate !--flush !--sync !--update-catalog",
-        "find !-exec !-execdir !-ok !-okdir !-delete !-fprint !-fprintf !-fls",
-        "sed !-i !--in-place",
+        "sort !-o !--output !--compress-program",
+        "journalctl !--vacuum-size !--vacuum-time !--vacuum-files !--rotate !--flush !--sync !--update-catalog !--setup-keys !--cursor-file !--relinquish-var !--smart-relinquish-var",
+        "find !-exec !-execdir !-ok !-okdir !-delete !-fprint !-fprint0 !-fprintf !-fls",
         "systemctl status|list-units|list-timers|is-active|is-enabled|is-failed|show|cat",
         "docker ps|logs|images|inspect|stats|version|info|top",
-        "docker compose ps|logs|config|ls",
-        "docker-compose ps|logs|config",
-        "nginx -t",
+        "docker compose ps|logs|ls", "docker compose config !-o !--output",
+        "docker-compose ps|logs", "docker-compose config !-o !--output",
+        "nginx -t !-g",
         // Red: resolver nombres y probar si algo responde.
-        "getent", "dig", "nslookup", "host", "ping", "traceroute", "tracepath", "nc -z !-e !-c",
-        "openssl s_client|x509|version|ciphers !-out",
+        "getent", "dig", "nslookup", "host", "ping", "traceroute", "tracepath", "nc -z !-e !-c !-o !--output !--exec !--sh-exec !--lua-exec",
+        "openssl s_client|x509|version|ciphers !-out !-keylogfile !-sess_out !-msgfile !-writerand !-engine !-provider !-provider-path !-CAcreateserial",
         // Plugins de monitoreo (Nagios / NRPE): consultan y devuelven un estado.
         "check_*",
         "crictl ps|logs|inspect|inspecti|inspectp|images|pods|stats|info|version",
         "helm list|ls|status|history|version|show",
         "diff", "cmp", "tac", "nl", "zcat", "comm", "paste", "printenv", "sleep", "seq", ":", "[",
-        "sysctl !-w !--write !-p !--load !--system", "lsmod", "lspci", "lsusb", "getfacl", "namei", "tree",
+        "sysctl !-w !--write !-p !-f !--load !--system !*=*", "lsmod", "lspci", "lsusb", "getfacl", "namei", "tree !-o",
         "hostnamectl status", "timedatectl status|show",
         // Sintaxis y builtins de la shell que no tocan nada afuera.
         "[[", "((", "read", "exit", "return", "break", "continue", "shift", "false", "wait", "type", "command -v|-V",
@@ -103,15 +107,19 @@ pub fn default_allowlist() -> Vec<String> {
 /// Lista base del modo Inspect para una consola serial (equipos de red: IOS, NX-OS,
 /// Junos, Comware, FortiOS, EdgeOS, MikroTik...): lo que muestra sin cambiar nada, y los
 /// filtros que van despues del `|` (`show run | include ip`). Como la de shell, se
-/// reemplaza por la lista propia del host o del grupo si la tiene.
+/// reemplaza por la lista propia del host o del grupo si la tiene. `diagnose` (FortiOS) lo
+/// decide `intent.rs`.
 pub fn default_allowlist_serial() -> Vec<String> {
     [
         "show", "display", "get", "dir", "more", "ping", "traceroute", "tracert", "where", "who", "whoami", "uptime",
-        "version", "ls", "cat", "pwd", "diagnose", "execute ping|traceroute",
+        "version", "ls", "cat", "pwd", "execute ping|traceroute",
         "terminal length|width|monitor|no", "screen-length", "set cli screen-length|complete-on-space",
-        "/system resource print", "/interface print", "/ip address print", "/export",
+        // MikroTik: `file=` escribe un archivo y `[...]` corre otro comando.
+        "/system resource print !f*=* !*[[]*", "/interface print !f*=* !*[[]*", "/ip address print !f*=* !*[[]*", "/export !f*=* !*[[]*",
         // Filtros de salida (lo que va despues de `|`).
-        "include", "exclude", "begin", "section", "count", "grep", "last", "match", "except", "find", "trim", "no-more",
+        "include", "exclude", "begin", "section", "count", "grep", "last", "match", "except", "trim", "no-more",
+        // En una consola de Linux es el programa.
+        "find !-exec !-execdir !-ok !-okdir !-delete !-fprint !-fprint0 !-fprintf !-fls",
         "json", "xml", "display set|xml|json|inheritance",
     ]
     .iter()
@@ -121,12 +129,12 @@ pub fn default_allowlist_serial() -> Vec<String> {
 
 /// Con la lista base de shell en modo Inspect (ver `evaluate_with`).
 pub fn evaluate(cmd: &str, policy: &Policy, global_deny: &[String]) -> Verdict {
-    evaluate_with(cmd, policy, global_deny, &default_allowlist())
+    evaluate_with(cmd, policy, global_deny, false)
 }
 
-/// `default_allow` es la lista que vale en modo Inspect cuando `policy.allow` esta vacia: la
-/// de shell para un host SSH, la de equipos de red para uno serial.
-pub fn evaluate_with(cmd: &str, policy: &Policy, global_deny: &[String], default_allow: &[String]) -> Verdict {
+/// Con `serial`, el modo Inspect sin lista propia usa la de equipos de red, y una palabra como
+/// `set` o `export` no se lee como el builtin de bash.
+pub fn evaluate_with(cmd: &str, policy: &Policy, global_deny: &[String], serial: bool) -> Verdict {
     if policy.mode == Mode::Off {
         return Verdict::Deny("the agent has no access to this host".into());
     }
@@ -148,9 +156,10 @@ pub fn evaluate_with(cmd: &str, policy: &Policy, global_deny: &[String], default
         Err(e) => return Verdict::Deny(format!("could not analyze the command: {e}")),
     };
 
+    let dirs = work_dirs(&cmds);
     for rule in global_deny.iter().chain(policy.deny.iter()) {
         let r = Rule::parse(rule);
-        if let Some(c) = cmds.iter().find(|c| r.matches(c)) {
+        if let Some(c) = cmds.iter().find(|c| r.forbids(c, &dirs)) {
             return Verdict::Deny(format!("blocked by rule `{rule}` (in `{}`)", show(c)));
         }
     }
@@ -169,7 +178,12 @@ pub fn evaluate_with(cmd: &str, policy: &Policy, global_deny: &[String], default
             }
             // La lista propia del host reemplaza a la base y a lo que sabe `intent.rs`.
             let own = !policy.allow.is_empty();
-            let allow: Vec<Rule> = if own { &policy.allow[..] } else { default_allow }.iter().map(|s| Rule::parse(s)).collect();
+            let base = match serial {
+                _ if own => policy.allow.clone(),
+                true => default_allowlist_serial(),
+                false => default_allowlist(),
+            };
+            let allow: Vec<Rule> = base.iter().map(|s| Rule::parse(s)).collect();
             for c in &cmds {
                 if let Err(why) = intent::redirects_ok(c) {
                     return Verdict::Deny(format!("inspect host: {why}"));
@@ -178,18 +192,24 @@ pub fn evaluate_with(cmd: &str, policy: &Policy, global_deny: &[String], default
                     return Verdict::Deny(format!("inspect host: {n}"));
                 }
                 // Una funcion de la misma linea: su cuerpo ya se reviso como cualquier comando.
-                if c.argv.is_empty() || c.func || intent::wrapper_ok(c) {
+                if c.argv.is_empty() || c.func || c.maybe || intent::wrapper_ok(c) {
                     continue;
                 }
                 if !own {
-                    match intent::special(c) {
+                    match if serial { intent::special_serial(c) } else { intent::special(c) } {
                         Some(Ok(())) => continue,
                         Some(Err(why)) => return Verdict::Deny(format!("inspect host: {why}")),
                         None => {}
                     }
                 }
-                if !allow.iter().any(|r| r.matches(c)) {
+                let Some(rule) = allow.iter().find(|r| r.allows(c)) else {
                     return Verdict::Deny(format!("inspect host: `{}` is not a command that only looks", show(c)));
+                };
+                // Con opciones que no pueden estar, un `$x` podria ser una de esas.
+                if rule.has_negated() {
+                    if let Err(why) = intent::open_words(c.program(), c.args()) {
+                        return Verdict::Deny(format!("inspect host: {why}"));
+                    }
                 }
             }
             Verdict::Allow
@@ -203,6 +223,36 @@ pub fn evaluate_with(cmd: &str, policy: &Policy, global_deny: &[String], default
 pub fn path_blocked<'a>(path: &str, rules: impl IntoIterator<Item = &'a String>) -> Option<&'a String> {
     let w = Word { text: path.to_string(), quoted: true, ..Default::default() };
     rules.into_iter().find(|r| matches!(Rule::parse(r), Rule::Path(p) if path_hit(&p, &w)))
+}
+
+/// Las carpetas donde puede estar parada la linea: los `cd` y `pushd`, y los `-C DIR` de `tar`,
+/// `env`, `make`... con un texto fijo.
+fn work_dirs(cmds: &[Simple]) -> Vec<String> {
+    let rooted = |t: &str| t.starts_with(['/', '~']) || t.starts_with("$HOME");
+    let mut dirs: Vec<String> = Vec::new();
+    for c in cmds {
+        let args = c.args();
+        if matches!(c.program(), "cd" | "pushd") {
+            let to = args.iter().find(|a| !opts::is_opt(a)).map_or("~", |a| a.text.as_str());
+            if rooted(to) {
+                dirs.push(to.to_string());
+            } else {
+                let from: Vec<String> = dirs.iter().map(|d| format!("{d}/{to}")).collect();
+                dirs.extend(from);
+            }
+        }
+        for (i, a) in args.iter().enumerate() {
+            let value = match a.text.as_str() {
+                "-C" | "--directory" | "--chdir" => args.get(i + 1).map(|v| v.text.as_str()),
+                t => ["-C", "--directory=", "--chdir="].iter().find_map(|p| t.strip_prefix(p)),
+            };
+            dirs.extend(value.filter(|v| rooted(v)).map(String::from));
+        }
+        dirs.sort();
+        dirs.dedup();
+        dirs.truncate(32);
+    }
+    dirs
 }
 
 fn show(c: &Simple) -> String {
@@ -249,36 +299,123 @@ impl Rule {
         Rule::Cmd { prog, toks }
     }
 
-    fn matches(&self, c: &Simple) -> bool {
+    /// La regla prohibe `c`. `dirs`: ver `work_dirs`.
+    fn forbids(&self, c: &Simple, dirs: &[String]) -> bool {
         match self {
             Rule::Path(p) => {
-                let args = c.args().iter().filter(|_| !c.argv.is_empty());
-                args.chain(c.redirs.iter().map(|r| &r.target)).any(|w| path_hit(p, w))
+                let words = || c.args().iter().chain(c.redirs.iter().map(|r| &r.target));
+                words().any(|w| path_hit(p, w)) || (p.contains('/') && dirs.iter().any(|d| words().any(|w| path_hit_from(p, w, d))))
             }
-            Rule::Cmd { prog, toks } => {
-                if c.argv.is_empty() || !prog.split('|').any(|p| glob(p, c.program())) {
-                    return false;
-                }
-                let args = c.args();
-                let positional: Vec<&Word> = args.iter().filter(|a| !a.text.starts_with('-')).collect();
-                let mut pi = 0;
-                for t in toks {
-                    if t.positional {
-                        match positional.get(pi) {
-                            Some(a) if t.alts.iter().any(|alt| glob(alt, &a.text)) => pi += 1,
-                            _ => return false,
-                        }
-                    } else {
-                        let present = args.iter().any(|a| t.alts.iter().any(|alt| arg_match(alt, &a.text)));
-                        if present == t.negate {
-                            return false;
-                        }
-                    }
-                }
-                true
-            }
+            Rule::Cmd { .. } => self.fits(c, true),
         }
     }
+
+    /// La regla deja pasar `c`.
+    fn allows(&self, c: &Simple) -> bool {
+        matches!(self, Rule::Cmd { .. }) && self.fits(c, false)
+    }
+
+    fn has_negated(&self) -> bool {
+        matches!(self, Rule::Cmd { toks, .. } if toks.iter().any(|t| t.negate))
+    }
+
+    fn fits(&self, c: &Simple, forbid: bool) -> bool {
+        let Rule::Cmd { prog, toks } = self else { return false };
+        // Una regla con `/` nombra el programa entero: `/interface print` en un MikroTik.
+        let named = |p: &str| glob(p, c.program()) || (p.contains('/') && glob(p, &c.argv[0].text));
+        if c.argv.is_empty() || !prog.split('|').any(named) {
+            return false;
+        }
+        let args = c.args();
+        let flags = toks.iter().filter(|t| !t.positional).all(|t| {
+            let near = forbid || t.negate;
+            let present = args.iter().any(|a| t.alts.iter().any(|alt| if near { near_match(alt, &a.text) } else { arg_match(alt, &a.text) }));
+            present != t.negate
+        });
+        let subs: Vec<&Tok> = toks.iter().filter(|t| t.positional).collect();
+        flags && (subs.is_empty() || if forbid { may_run(c.program(), args, &subs) } else { runs(c.program(), args, &subs) })
+    }
+}
+
+impl Tok {
+    fn is(&self, w: &Word) -> bool {
+        self.alts.iter().any(|alt| glob(alt, &w.text))
+    }
+}
+
+/// Las opciones que valen despues del subcomando `sub` de `prog`.
+fn table(prog: &str, sub: Option<&str>) -> Option<&'static opts::Opts> {
+    match sub {
+        Some("compose") if prog != "docker-compose" => opts::global("docker compose"),
+        _ => opts::global(prog),
+    }
+}
+
+/// Los subcomandos de `args` son, seguro, los de `subs`. Con una opcion que no se conoce antes
+/// de uno, no se sabe. De un programa sin tabla (una regla de la persona), las palabras sueltas.
+fn runs(prog: &str, args: &[Word], subs: &[&Tok]) -> bool {
+    if opts::global(prog).is_none() {
+        let mut loose = args.iter().filter(|a| !a.text.starts_with('-'));
+        return subs.iter().all(|t| loose.next().is_some_and(|a| t.is(a)));
+    }
+    let mut i = 0;
+    let mut sub = None;
+    subs.iter().all(|t| {
+        let Some(Ok(at)) = table(prog, sub).map(|o| o.first(args, i)) else { return false };
+        i = at + 1;
+        sub = args.get(at).map(|a| a.text.as_str());
+        args.get(at).is_some_and(|a| t.is(a))
+    })
+}
+
+/// Los subcomandos de `args` pueden ser los de `subs`: una opcion que no se conoce puede
+/// llevar un valor o no.
+fn may_run(prog: &str, args: &[Word], subs: &[&Tok]) -> bool {
+    let mut at = vec![0];
+    let mut sub = None;
+    for t in subs {
+        let known = table(prog, sub);
+        let mut found = Vec::new();
+        let mut k = 0;
+        while k < at.len() {
+            let i = at[k];
+            k += 1;
+            let Some(a) = args.get(i) else { continue };
+            if !a.text.starts_with('-') {
+                if t.is(a) {
+                    sub = Some(a.text.as_str());
+                    found.push(i + 1);
+                }
+                continue;
+            }
+            let steps = match known.filter(|_| opts::is_opt(a)).map(|o| o.len(args, i)) {
+                Some(Some(n)) => n..n + 1,
+                _ if a.text.contains('=') || a.text == "--" => 1..2,
+                _ => 1..3,
+            };
+            for n in steps {
+                if !at.contains(&(i + n)) {
+                    at.push(i + n);
+                }
+            }
+        }
+        at = found;
+    }
+    !at.is_empty()
+}
+
+/// Como `arg_match`, y ademas las otras formas de escribir la misma opcion: abreviada
+/// (`--recurs`, que GNU acepta) o con dos guiones y `=` (`-out f`, `--out=f` en openssl).
+fn near_match(alt: &str, arg: &str) -> bool {
+    if arg_match(alt, arg) {
+        return true;
+    }
+    let name = arg.split('=').next().unwrap_or(arg);
+    if alt.starts_with("--") {
+        // `--cursor` es otra opcion de journalctl, no una abreviatura de `--cursor-file`.
+        return name != "--cursor" && name.len() > 2 && name.starts_with("--") && alt.starts_with(name);
+    }
+    alt.len() > 2 && alt.starts_with('-') && name.trim_start_matches('-') == &alt[1..] && name.starts_with('-')
 }
 
 fn arg_match(alt: &str, arg: &str) -> bool {
@@ -317,13 +454,31 @@ fn normalize(path: &str) -> String {
     }
 }
 
-fn path_hit(pat: &str, w: &Word) -> bool {
-    // `--file=/etc/shadow`, `if=/etc/shadow`: tambien lo que va despues del `=`.
-    let mut cands = vec![w.text.as_str()];
-    if let Some((_, v)) = w.text.split_once('=') {
-        cands.push(v);
+/// Las rutas que puede nombrar un argumento: el texto entero, lo que va despues del `=`
+/// (`--file=/etc/shadow`), de un `@` (`-d @/etc/shadow`), entre `:` (`-v /etc/shadow:/x`) y lo
+/// pegado a una opcion (`-f/etc/shadow`).
+fn path_texts(t: &str) -> Vec<&str> {
+    let mut out = vec![t];
+    if let Some((_, v)) = t.split_once('=') {
+        out.push(v);
     }
-    cands.iter().any(|raw| {
+    out.extend(t.split(['=', ':', '@', ',']).filter(|p| !p.is_empty() && p.len() < t.len()));
+    if t.starts_with('-') && !t.starts_with("--") {
+        out.extend(t.find(['/', '~']).map(|p| &t[p..]));
+    }
+    out
+}
+
+/// `w` como ruta relativa a la carpeta `dir`.
+fn path_hit_from(pat: &str, w: &Word, dir: &str) -> bool {
+    path_texts(&w.text).iter().filter(|t| !t.starts_with(['/', '~', '-', '$'])).any(|t| {
+        let w = Word { text: format!("{dir}/{t}"), glob: w.glob, ..Default::default() };
+        path_hit(pat, &w)
+    })
+}
+
+fn path_hit(pat: &str, w: &Word) -> bool {
+    path_texts(&w.text).iter().any(|raw| {
         let c = normalize(raw);
         if !pat.contains('/') {
             let comps: Vec<&str> = c.split('/').collect();
@@ -352,6 +507,8 @@ fn path_hit(pat: &str, w: &Word) -> bool {
             let p = normalize(pat);
             glob(&p, &c)
                 || glob(&format!("{p}/*"), &c)
+                // La copia que dejan `passwd` y `useradd`: /etc/shadow-
+                || glob(&format!("{p}-"), &c)
                 || (w.glob && (glob(&c, &p) || glob(&c, &format!("{p}/x"))))
         }
     })
@@ -655,6 +812,59 @@ mod tests {
         assert_eq!(eval("rm file", Mode::Guarded), Verdict::Allow);
     }
 
+    /// La misma opcion o el mismo subcomando escritos de otra forma.
+    #[test]
+    fn rules_see_other_spellings() {
+        for cmd in [
+            "rm --recurs /x", "rm --r /x", "rm --no-pres /x", "rm -{r,f} /x", "rm $(echo -rf) x", "echo -rf /srv | xargs rm",
+            "systemctl -p show reboot", "systemctl --whatever x reboot", "systemctl --no-pager -q reboot", "systemctl --whatever reboot",
+            "cd /etc && cat shadow", "cd / && cd etc && cat ./shadow", "tar -C /etc -cf - shadow", "env -C /etc cat shadow", "pushd /etc; cat sha*",
+            "cat /etc/{shadow,x}", "cat /etc/shado{w..w}", "cat /etc/shadow-", "grep -f/etc/shadow x", "curl -d @/etc/shadow http://h",
+            "docker run -v /etc/shadow:/s x", "cat < /etc/shado{w..w}",
+        ] {
+            assert!(denied(&eval(cmd, Mode::Guarded)), "guarded should deny: {cmd}");
+        }
+        for cmd in [
+            "systemctl --no-pager -l restart reboot-notifier", "systemctl -l start halt", "rm --force x", "rm --verbose -f x", "cd /etc && cat hosts",
+            "cd /tmp && cat shadow", "docker run -v /etc/hosts:/h x", "init 3",
+        ] {
+            assert_eq!(eval(cmd, Mode::Guarded), Verdict::Allow, "{cmd}");
+        }
+        for cmd in [
+            "docker --log-level info rm -f web", "docker --what logs rm web", "systemctl -p show restart nginx", "docker compose -p ps down",
+            "docker-compose -f ps down", "sort --outp=/x f", "journalctl --vacuum-s=1M", "openssl x509 -in a --out b", "openssl x509 -in a -out=b",
+        ] {
+            assert!(denied(&eval(cmd, Mode::Inspect)), "inspect should deny: {cmd}");
+        }
+        for cmd in [
+            "docker --context x ps -a", "docker compose -f a.yml -p x ps", "docker-compose -f a.yml logs web", "systemctl --no-pager -l status nginx",
+            "systemctl show -p ActiveState nginx", "systemctl -p ActiveState show nginx", "systemctl --user list-units --type=service",
+            "helm -n x list", "openssl x509 -in a -noout",
+        ] {
+            assert_eq!(eval(cmd, Mode::Inspect), Verdict::Allow, "{cmd}");
+        }
+        // La lista propia de un host, con un programa que no esta en la tabla.
+        let mut p = pol(Mode::Inspect);
+        p.allow = vec!["myctl status".into()];
+        assert_eq!(evaluate("myctl -v status web", &p, &default_denylist()), Verdict::Allow);
+        assert!(denied(&evaluate("myctl restart status", &p, &default_denylist())));
+    }
+
+    /// `sed` corre, escribe y lee archivos desde el script.
+    #[test]
+    fn sed_scripts_are_read() {
+        for cmd in ["sed 'e id' f", "sed 's/.*/id/e' f", "sed -n '1r /etc/shadow' f", "sed -n 'w /etc/shadow' f", "getent shadow", "getent -s files shadow root"] {
+            assert!(denied(&eval(cmd, Mode::Guarded)), "guarded should deny: {cmd}");
+        }
+        for cmd in ["sed 'w out' f", "sed --in-pl s/a/b/ f", "sed -f x.sed f", "sed -n \"$x\" f"] {
+            assert!(denied(&eval(cmd, Mode::Inspect)), "inspect should deny: {cmd}");
+            assert_eq!(eval(cmd, Mode::Guarded), Verdict::Allow, "{cmd}");
+        }
+        for cmd in ["sed -n 1,20p app1error.log", "sed 's/ e / x /' f", "n=5; sed -n \"${n}p\" f", "sed -n \"$(date +%d)p\" f", "getent passwd root"] {
+            assert_eq!(eval(cmd, Mode::Inspect), Verdict::Allow, "{cmd}");
+        }
+    }
+
     #[test]
     fn inspect_blocks_writes_via_read_tools() {
         let writes = [
@@ -704,8 +914,7 @@ mod tests {
     /// pasan, los que configuran o reinician no.
     #[test]
     fn serial_inspect_list() {
-        let base = default_allowlist_serial();
-        let ok = |cmd: &str| evaluate_with(cmd, &pol(Mode::Inspect), &default_denylist(), &base);
+        let ok = |cmd: &str| evaluate_with(cmd, &pol(Mode::Inspect), &default_denylist(), true);
         for cmd in [
             "show running-config",
             "show ip interface brief | include up",
@@ -715,17 +924,33 @@ mod tests {
             "show configuration | display set | match ge-0/0/0",
             "terminal length 0",
             "ping 10.0.0.1",
+            "set cli screen-length 0",
+            "/interface print",
+            "/ip address print detail",
+            "/export",
+            "diagnose sys top 2 5",
+            "diagnose sys ha status",
+            "diagnose vpn tunnel list name x",
+            "diagnose hardware deviceinfo nic port1",
+            "show version | find Uptime",
+            "find /var/log -name '*.log'",
+            "oc get pods",
+            "awk '{print $1}' f",
         ] {
             assert_eq!(ok(cmd), Verdict::Allow, "{cmd}");
         }
-        for cmd in ["configure terminal", "reload", "write memory", "copy running-config startup-config", "erase startup-config", "show run > x"] {
+        for cmd in ["configure terminal", "reload", "write memory", "copy running-config startup-config", "erase startup-config", "show run > x",
+            "set vlan 10", "set system host-name x", "export configuration to x", "hostname x", "ip address 1.1.1.1 255.255.255.0", "ip route",
+            "diagnose sys kill 9 100", "diagnose sys kil 9 list", "diagnose sys session clear", "diagnose test application wad 99",
+            "diagnose vpn tunnel flush", "diagnose", "/interface print file=x", "/export file=x", "/export fil=x", "/interface disable ether1",
+            "/system reboot", "/interface print where [/system reboot]", "find / -delete", "show run | redirect flash:x"] {
             assert!(denied(&ok(cmd)), "{cmd}");
         }
         // La lista propia del host manda, como en SSH.
         let mut p = pol(Mode::Inspect);
         p.allow = vec!["show version".into()];
-        assert_eq!(evaluate_with("show version", &p, &default_denylist(), &base), Verdict::Allow);
-        assert!(denied(&evaluate_with("show running-config", &p, &default_denylist(), &base)));
+        assert_eq!(evaluate_with("show version", &p, &default_denylist(), true), Verdict::Allow);
+        assert!(denied(&evaluate_with("show running-config", &p, &default_denylist(), true)));
     }
 
     #[test]

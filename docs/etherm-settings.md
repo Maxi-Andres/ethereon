@@ -52,7 +52,7 @@ Cost: S < half a day, M 1–2 days, L 3–5 days, for one agent in this codebase
 | M3 | Color schemes: built-in catalog (Ethereon Neovim, Dark+, athanor's palettes live from `palettes.json`, Ethereon's 51 `termschemes.json`), user files in `schemes/`, import WT JSON / iTerm2 `.itermcolors` / base16 YAML / Ghostty / Alacritty; separate light/dark scheme following Windows | WT, Ghostty, iTerm2 | Most visible customization; the importers are ~40 lines each, no deps | M | A |
 | M4 | Fonts: family (picker of installed monospace families, each drawn in its own face), fallback list, size, weight / bold weight, line height, cell width, rendering (xterm-like / native), antialias (grayscale / aliased) | All | Needed for the "custom" feel; today hard-coded per preset | M | B |
 | M5 | Cursor: shape, blink and rate, color and text color, unfocused style | All | Cheap, visible | S | B |
-| M6 | Window: initial cols/rows, panel margin/padding/border/radius (Ethereon's pane), scrollbar (auto/always/never), splash on/off, start folder rule | WT, Ghostty | Today constants in `chrome.rs`/`config.rs` | S | B (visual) / A (startup keys) |
+| M6 | Window: initial cols/rows, panel margin/padding/border/radius (Ethereon's pane), scrollbar (auto/always/never), cover on/off, start folder rule | WT, Ghostty | Today constants in `chrome.rs`/`config.rs` | S | B (visual) / A (startup keys) |
 | M7 | Tabs and title bar extras: tab icon per shell (pwsh/bash/wsl/cmd glyphs), close button policy, title source (folder / OSC title / process / template), folder delay (15 s), "New tab" label or icon only, menu button, tab color per profile, activity / bell / running-command / exit-code badges | WT, Konsole, Warp | Tabs already exist; badges reuse OSC 133 state | M | B |
 | M8 | Highlighting: groups as toggles (IPs, MACs, URLs, errors, warnings, success, times, paths, prompts, interfaces, systemd, ping, permissions, log levels), Ethereon's "network" profile (switch/router config lines, missing in Etherm), profile per shell, tone → color mapping, user regex rules with fg/bg/bold/italic/underline style and capture group | iTerm2 triggers (highlight part), Ethereon | Sysadmin output is the daily work; today rules are hard-coded | M | C |
 | M9 | Keybindings: every action rebindable, `send` text actions (WT `sendInput`), unbind; recorder in the UI with conflict detection (Etherm actions, the global hotkey, PSReadLine chords Etherm uses) | All | Today the table is code | M | A |
@@ -221,6 +221,10 @@ right_click = "copy-or-paste"   # copy-or-paste (today) | paste | none
 warn_multiline = false
 warn_bytes = 0             # 0 = off
 sanitize = true            # drop ESC and other C0 except \t \r \n inside bracketed paste
+drop = "auto"              # files dropped from Explorer: auto (quoted for the shell in front: pwsh
+                           # 'C:\a b', cmd "C:\a b", WSL '/mnt/c/a b', Git Bash '/c/a b'; nothing over
+                           # ssh) | windows (like Windows Terminal: "C:\a b") | off. Dropped text is a
+                           # paste. With Settings open a drop imports (scheme, prompt, cover image).
 
 [highlight]
 enabled = true
@@ -269,7 +273,7 @@ toggle_height = 0.45       # fraction of the monitor, toggle mode
 autostart = false          # mirrors HKCU Run "Etherm"; the UI writes the registry, not just this key
 
 [startup]
-splash = "auto"            # auto (what [splash] says: nothing by default) | off
+cover = "auto"             # auto (what [cover] says: nothing by default) | off
 start_dir = "home"         # home | desktop-if-home | inherit | a path
 gpu = "auto"               # auto (WARP first frames, then GPU) | gpu | warp
 
@@ -314,7 +318,7 @@ Built-in catalog (no file, compiled in, zero parse at startup):
 | `ethereon-neovim` | today's default (`config::neovim()`); `selection = #4C4C4C` as computed there |
 | `dark-plus` | today's illusi0n / no-athanor scheme |
 | `athanor:srcery`, `athanor:umber`, `athanor:cinnabar`, `athanor:vellum`, `athanor:orpiment` | read live from `~/.config/athanor/palettes.json` (cursor = `active`, selection = `dim`, as today), so `theme umber` keeps working |
-| 51 schemes of Ethereon's `apps/desktop/scripts/termschemes.json` (Termius set, Kanagawa, Rosé Pine, Everforest, Catppuccin ×4, Tokyo Night ×3, Gruvbox, Nord, Dracula, Solarized, One Half, GitHub, Campbell, Nightfox, …) | generated into `src/config/schemes_gen.rs` by `apps/etherm/scripts/gen-schemes.py` (same source list, so Ethereon and Etherm match) |
+| 51 schemes of Ethereon's `apps/ethereon/scripts/termschemes.json` (Termius set, Kanagawa, Rosé Pine, Everforest, Catppuccin ×4, Tokyo Night ×3, Gruvbox, Nord, Dracula, Solarized, One Half, GitHub, Campbell, Nightfox, …) | generated into `src/config/schemes_gen.rs` by `apps/etherm/scripts/gen-schemes.py` (same source list, so Ethereon and Etherm match) |
 
 Importers (`config/import.rs`, M3), each a pure function `&str -> Result<Scheme>` with fixtures:
 WT `schemes[]` JSON (serde_json, already a dep), iTerm2 `.itermcolors` plist (tiny XML scan, float
@@ -325,7 +329,7 @@ drag-and-drop of a file onto the window while settings are open.
 ### 3.3 Presets
 
 `preset = "modern"` (default since 0.10) is a plain shell that reads nothing from athanor and has no
-splash. `preset = "athanor"` (called `auto` before 0.10, and still read) is the user's own look: athanor theme → `ethereon`; athanor with
+cover. `preset = "athanor"` (called `auto` before 0.10, and still read) is the user's own look: athanor theme → `ethereon`; athanor with
 `ETHERM_STYLE=athanor` → `athanor-pxplus`; illusi0n or no athanor files → `dark-plus`.
 
 | Key | modern | ethereon | athanor-pxplus | dark-plus |
@@ -411,6 +415,11 @@ Why not the alternatives:
 
 - **Open/close**: Ctrl+, , "Settings  Ctrl+," in the ≡ menu, Esc (first closes a popover, then clears
   the search, then closes the drawer). Focus starts in the search field: typing filters immediately.
+- **Live edit** (December 2026): Ctrl+Shift+S (`settings_live` in `[keys]`) opens the
+  drawer in "This tab" on every page, Cover included, so nothing replaces the real terminal; pressing
+  it again closes the drawer (whichever way it was opened). It does nothing in a settings-only window
+  or pane. Taking Ctrl+Shift+S costs the shell nothing: Etherm has neither the kitty keyboard
+  protocol nor win32-input mode, so apps would get the same 0x13 as Ctrl+S, which stays theirs.
 - **Search**: across label, key, help, choice labels and scheme names; results grouped by section with
   the match highlighted; Enter jumps to the first. Fuzzy (subsequence, like the command palette).
 - **Navigation**: ↑↓ rows, Tab/Shift Tab between rail, list and footer, Ctrl+↑↓ sections.
@@ -430,6 +439,20 @@ Why not the alternatives:
   replies and a timeout, `ERROR/WARN/INFO` log lines, an IP/MAC/URL/path line, a systemd status block,
   the 16 + 256 color strips, bold/italic/faint/underline styles (all 5), box drawing, Nerd icons, a
   selection, a search hit, a hovered link and the cursor. One file `settings/sample.vt`.
+
+- **Design lists** (December 2026): the rows that pick a design list only the designs that work
+  there, classified by their `design.json` (`cover::design::role`, cached per folder stamp; see
+  [etherm-designs.md](etherm-designs.md#a-cover-or-an-effect)). Design lists covers, Live overlay lists
+  effects; a broken `design.json` is in neither. The value the config already has stays in its row and
+  list even if it does not belong (an effect as Design), with "not a cover" / "not an effect" / "can't
+  be read" next to it. The same lists serve Ctrl+, and Ctrl+Shift+S (one drawer); the command palette
+  lists no designs.
+- **`[cover] overlay`** (the overlay that replaces the cover's own) has no row while it is `auto`, and
+  search and the palette's "Settings: Overlay" leave it out. Set to anything else, the Cover page shows
+  a notice (what it does to the cover's art), the row (Auto, Off and its value) and, for another
+  design's name, **Move to Live overlay**: one change, saved and undone like any other, that sets
+  `[live] overlay` to that design and `[cover] overlay` to `auto`. The key keeps working as before and
+  is never migrated on load; `events.log` notes it once per process.
 
 ### 4.5 The registry (declared once)
 
@@ -584,7 +607,7 @@ if ($etherm -and [IO.File]::Exists("$HOME\.config\etherm\shell\etherm.ps1")) { .
 | Frame cost | Drawer open: ≤ +0.2 ms (a few hundred quads); hints mode ≤ +0.3 ms; minimum contrast ≤ +0.05 ms; nothing when the features are off | HUD (Ctrl+Shift+F12) numbers in each package's acceptance |
 | UI text atlas | Today 1024² bold only. Settings needs regular weight and per-family font names: second atlas page created when the drawer opens, freed when it closes | — |
 | Live reload | Stamp of `etherm.toml`, `schemes/` dir mtime and (only if used) the athanor files on the existing 250 ms tick; `metadata` ~15 µs each | — |
-| Writes | Debounced 500 ms, write to `etherm.toml.tmp` then `MoveFileEx(REPLACE_EXISTING)` (atomic; the reload never reads half a file) | — |
+| Writes | Debounced 500 ms, write to `etherm.toml.tmp<pid>`, flush to disk, then `MoveFileEx(REPLACE_EXISTING)` (atomic; the reload never reads half a file) | — |
 
 ## 7. Security and what not to do
 

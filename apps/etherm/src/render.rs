@@ -12,9 +12,10 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
 use std::rc::{Rc, Weak};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use windows::core::{Interface, Result, HSTRING, PCSTR, PCWSTR};
+use windows::core::{Interface, Result, HRESULT, HSTRING, PCSTR, PCWSTR};
 use windows::Win32::Foundation::{HMODULE, HWND};
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
@@ -149,6 +150,8 @@ struct Fonts {
 /// dibujar los glifos que ya estan. Cada cuadro vuelve a pedir los casilleros de todas sus celdas
 /// (view.rs), asi que si otro panel vacia el atlas, el cuadro siguiente de este los pide de nuevo.
 struct Glyphs {
+    /// Donde vive el atlas: con otro dispositivo (el de antes se perdio) no sirve.
+    device: ID3D11Device,
     /// La fuente y la escala con las que se armo (para encontrarlo, ver `shared_glyphs`).
     style: Style,
     dpi: u32,
@@ -162,8 +165,8 @@ struct Glyphs {
 }
 
 impl Glyphs {
-    fn new(style: &Style, dpi: u32, fonts: Fonts, atlas: Atlas) -> Glyphs {
-        Glyphs { style: style.clone(), dpi, fonts, atlas, ascii: vec![0; 128 * 4], map: HashMap::new(), next_slot: 1, pending: Vec::new() }
+    fn new(device: &ID3D11Device, style: &Style, dpi: u32, fonts: Fonts, atlas: Atlas) -> Glyphs {
+        Glyphs { device: device.clone(), style: style.clone(), dpi, fonts, atlas, ascii: vec![0; 128 * 4], map: HashMap::new(), next_slot: 1, pending: Vec::new() }
     }
 
     fn fits(&self, style: &Style, dpi: u32) -> bool {
@@ -299,7 +302,7 @@ pub struct Renderer {
     /// Busca y deja su atlas en `SHARED` al cambiar de fuente (los paneles de embed.rs).
     share: bool,
     images: Option<ImageAtlas>,
-    /// Imagenes vivas (splash/live.rs): el cuadro subido de cada una, las que ya se miraron en este
+    /// Imagenes vivas (cover/live.rs): el cuadro subido de cada una, las que ya se miraron en este
     /// cuadro y cuando toca el proximo.
     live_n: HashMap<u32, u64>,
     live_seen: HashMap<u32, Option<(u32, u32)>>,
@@ -311,9 +314,9 @@ pub struct Renderer {
     pub atlas_full: bool,
     /// La barra de titulo y el panel (ver ui.rs).
     pub(crate) ui: Ui,
-    /// Los shaders de un diseño sobre la terminal (splash/overlay.rs), y la celda del cursor del
+    /// Los shaders de un diseño sobre la terminal (cover/overlay.rs), y la celda del cursor del
     /// ultimo cuadro (columna, fila, de dos celdas) que ellos miran.
-    pub over: crate::splash::overlay::Overlay,
+    pub over: crate::cover::overlay::Overlay,
     pub cursor_cell: Option<(usize, usize, bool)>,
     /// La imagen del splash con `"anchor": true` en el ultimo cuadro: columna y fila de su esquina
     /// (pueden ser negativas si se fue de la pantalla), columnas y filas.
@@ -355,6 +358,17 @@ pub struct Prepared {
 unsafe impl Send for Prepared {}
 
 impl Prepared {
+    /// El dispositivo de la placa de video (None con WARP, que no dibuja overlays): para dejar listo el
+    /// overlay del diseño mientras se crea la ventana (`cover::overlay::prewarm`).
+    pub fn gpu_device(&self) -> Option<&ID3D11Device> {
+        (!self.warp).then_some(&self.device)
+    }
+
+    /// Su dispositivo se perdio: no sirve para otro panel.
+    pub fn lost(&self) -> bool {
+        is_lost(&self.device)
+    }
+
     /// La cadena de intercambio de la ventana: lo unico del renderer que necesita el HWND.
     pub fn attach(self, hwnd: HWND) -> Result<Renderer> {
         unsafe {
@@ -482,23 +496,19 @@ unsafe fn shared_glyphs(device: &ID3D11Device, d2d: &ID2D1DeviceContext, dw: &ID
     let found = SHARED.with(|s| {
         let mut s = s.borrow_mut();
         s.retain(|w| w.strong_count() > 0);
-        s.iter().filter_map(|w| w.upgrade()).find(|g| g.borrow().fits(style, dpi))
+        s.iter().filter_map(|w| w.upgrade()).find(|g| g.borrow().device == *device && g.borrow().fits(style, dpi))
     });
     if let Some(g) = found {
         return Ok(g);
     }
     let fonts = make_fonts(dw, emb, style, dpi)?;
     let atlas = make_atlas(device, d2d, fonts.metrics)?;
-    let g = Rc::new(RefCell::new(Glyphs::new(style, dpi, fonts, atlas)));
+    let g = Rc::new(RefCell::new(Glyphs::new(device, style, dpi, fonts, atlas)));
     SHARED.with(|s| s.borrow_mut().push(Rc::downgrade(&g)));
     Ok(g)
 }
 
 impl Renderer {
-    pub fn new(hwnd: HWND, style: &Style, dpi: u32) -> Result<Self> {
-        Self::prepare(style, dpi, Kind::Gpu)?.attach(hwnd)
-    }
-
     /// Pasa a dibujar con `p` (la placa de video, despues de arrancar con WARP) en la misma
     /// ventana. Una ventana tiene una sola cadena de intercambio: se suelta la de ahora y se crea
     /// la nueva. Los glifos y las imagenes se vuelven a dibujar en el atlas nuevo cuando se usan.
@@ -559,6 +569,23 @@ impl Renderer {
         self.comp = None;
     }
 
+    /// La placa de video se perdio (un TDR, un driver nuevo): nada de lo de este renderer sirve mas.
+    pub fn lost(&self) -> bool {
+        is_lost(&self.device)
+    }
+
+    /// Modo embed: el mismo panel con el dispositivo de `base` (el de este se perdio). La ventana tiene
+    /// una sola cadena de intercambio: la de antes se suelta primero.
+    pub fn renew(&mut self, base: &mut Prepared, hwnd: HWND, style: &Style, dpi: u32) -> Result<()> {
+        let (w, h, fx) = (self.width, self.height, self.fx);
+        self.detach();
+        let mut r = base.attach_shared(hwnd, style, dpi)?;
+        r.resize(w, h)?;
+        r.fx = fx;
+        *self = r;
+        Ok(())
+    }
+
     /// Modo embed: la cadena de intercambio en la ventana nueva del panel.
     pub fn attach(&mut self, hwnd: HWND) -> Result<()> {
         let (w, h) = (self.width, self.height);
@@ -596,6 +623,10 @@ impl Renderer {
             crate::trace::mark(if warp { "warp-device" } else { "d3d-device" });
             let device: ID3D11Device = device.unwrap();
             let ctx: ID3D11DeviceContext = ctx.unwrap();
+            // Uno nuevo puede quedar en la misma direccion que el perdido.
+            for old in [&TOLD, &FAKE_LOST] {
+                let _ = old.compare_exchange(device.as_raw() as usize, 0, Ordering::AcqRel, Ordering::Acquire);
+            }
             let dxgi_device: IDXGIDevice1 = device.cast()?;
             // Un cuadro en cola como mucho: menos latencia entre la tecla y la pantalla.
             dxgi_device.SetMaximumFrameLatency(1)?;
@@ -621,7 +652,7 @@ impl Renderer {
             crate::trace::mark("atlas");
             let ui = Ui::new(&device, &d2d, embedded.as_ref().map(|e| e.main.clone()))?;
             crate::trace::mark("ui-atlas");
-            let glyphs = Some(Glyphs::new(style, dpi, fonts, atlas));
+            let glyphs = Some(Glyphs::new(&device, style, dpi, fonts, atlas));
             Ok(Prepared { warp, device, ctx, factory, vs, ps, consts, d2d, brush, dwrite, embedded, glyphs, ui })
         }
     }
@@ -651,7 +682,7 @@ impl Renderer {
             }
             let fonts = make_fonts(&self.dwrite, self.embedded.as_ref(), style, dpi)?;
             let atlas = make_atlas(&self.device, &self.d2d, fonts.metrics)?;
-            self.gl = Rc::new(RefCell::new(Glyphs::new(style, dpi, fonts, atlas)));
+            self.gl = Rc::new(RefCell::new(Glyphs::new(&self.device, style, dpi, fonts, atlas)));
         }
         self.apply_aa();
         self.clear_glyphs();
@@ -774,7 +805,7 @@ impl Renderer {
 
     /// Origen en el atlas del cuadro actual de la imagen viva; sube el cuadro si cambio desde el
     /// ultimo y anota cuando toca el proximo (`live_due`).
-    pub fn live(&mut self, l: &crate::splash::live::Live) -> Option<(u32, u32)> {
+    pub fn live(&mut self, l: &crate::cover::live::Live) -> Option<(u32, u32)> {
         if let Some(o) = self.live_seen.get(&l.id) {
             return *o;
         }
@@ -783,7 +814,7 @@ impl Renderer {
         o
     }
 
-    fn live_frame(&mut self, l: &crate::splash::live::Live) -> Option<(u32, u32)> {
+    fn live_frame(&mut self, l: &crate::cover::live::Live) -> Option<(u32, u32)> {
         let cur = l.current(std::time::Instant::now())?;
         if let Some(n) = cur.next {
             self.live_due = Some(self.live_due.map_or(n, |d| d.min(n)));
@@ -1013,8 +1044,16 @@ impl Renderer {
             // Los paneles de embed comparten el dispositivo, que deja un solo cuadro en cola:
             // esperando el refresco, cada panel que se dibuja en la misma vuelta esperaria al
             // anterior. Sin esperar, DWM igual compone una vez por refresco (sin cortes).
-            let r = swap.Present(if self.share { 0 } else { 1 }, DXGI_PRESENT(0));
-            r.ok()?;
+            let r = match fake_loss(&self.device) {
+                Some(e) => e,
+                None => swap.Present(if self.share { 0 } else { 1 }, DXGI_PRESENT(0)),
+            };
+            if let Err(e) = r.ok() {
+                if lost(&self.device, &e) {
+                    self.over.blame();
+                }
+                return Err(e);
+            }
             self.over.hidden = r == windows::Win32::Foundation::DXGI_STATUS_OCCLUDED;
         }
         Ok(())
@@ -1034,15 +1073,24 @@ impl Renderer {
         Ok(true)
     }
 
-    /// Le dice al overlay donde quedaron la grilla y el cursor del ultimo `view::build`.
-    pub fn place_over(&mut self, c: &Consts, scale: f32) {
-        // La vista previa de settings va achicada.
-        let z = if c.zoom > 0.0 { c.zoom } else { 1.0 };
-        let cell = [c.cell[0] as f32 * z, c.cell[1] as f32 * z];
-        let (x, y) = (c.origin[0] as f32, c.origin[1] as f32);
-        let cursor = self.cursor_cell.map(|(col, row, wide)| [x + col as f32 * cell[0], y + row as f32 * cell[1], cell[0] * if wide { 2.0 } else { 1.0 }, cell[1]]);
-        self.over.place([x, y, x + c.grid[0] as f32 * cell[0], y + c.grid[1] as f32 * cell[1]], cell, scale, cursor);
+    /// Le dice a los overlays donde quedaron la grilla y el cursor del ultimo `view::build`. `shift`:
+    /// las columnas que se corrio el cover del diseño para quedar centrado (cover/design.rs); el
+    /// overlay del cover ve la grilla empezar ahi, asi lo que busca en la columna 1 lo encuentra. El
+    /// vivo ve la grilla entera.
+    pub fn place_over(&mut self, c: &Consts, scale: f32, shift: u16) {
+        let whole = over_place(c, scale, 0, None).0;
+        let (grid, cell, scale, cursor) = over_place(c, scale, shift, self.cursor_cell);
+        self.over.place([grid, whole], cell, scale, cursor);
+        let (x, y) = (whole[0], whole[1]);
         self.over.anchor = self.anchor_cell.map(|[col, row, w, h]| [x + col as f32 * cell[0], y + row as f32 * cell[1], w as f32 * cell[0], h as f32 * cell[1]]).unwrap_or([0.0; 4]);
+    }
+
+    /// Le dice al overlay donde quedo el cover del ultimo `view::build` (`Emu::cover_place`), en
+    /// pixeles de la pantalla como la grilla de `place_over`. `mine`: el overlay es el del diseño
+    /// del cover.
+    pub fn place_cover(&mut self, c: &Consts, p: crate::cover::place::Place, mine: bool) {
+        let (_, cell, _, _) = over_place(c, 1.0, 0, None);
+        self.over.place_cover(p.shown([c.origin[0] as f32, c.origin[1] as f32], cell, mine));
     }
 
     /// Sin ventana: el tamaño de lo que se dibuja.
@@ -1069,7 +1117,7 @@ impl Renderer {
     }
 
     /// Lo dibujado en `canvas`, opaco. Espera a la placa de video.
-    pub fn read_back(&self) -> Result<crate::splash::style::Img> {
+    pub fn read_back(&self) -> Result<crate::cover::style::Img> {
         let Some(src) = &self.canvas else { return Err(windows::core::Error::empty()) };
         unsafe {
             let mut d = D3D11_TEXTURE2D_DESC::default();
@@ -1087,13 +1135,31 @@ impl Renderer {
                 px.extend(row.iter().map(|p| p | 0xFF00_0000));
             }
             self.ctx.Unmap(&t, 0);
-            Ok(crate::splash::style::Img { w: d.Width, h: d.Height, px })
+            Ok(crate::cover::style::Img { w: d.Width, h: d.Height, px })
         }
     }
 
-    /// Espera a que la placa de video termine lo que tiene pendiente.
+    /// Espera a que la placa de video termine lo que tiene pendiente (una consulta de evento: sin
+    /// copiar nada a la memoria).
     pub fn finish(&self) {
-        let _ = self.read_back();
+        unsafe {
+            let d = D3D11_QUERY_DESC { Query: D3D11_QUERY_EVENT, MiscFlags: 0 };
+            let mut q = None;
+            if self.device.CreateQuery(&d, Some(&mut q)).is_err() {
+                return;
+            }
+            let Some(q) = q else { return };
+            self.ctx.End(&q);
+            let mut done = 0i32;
+            let t0 = std::time::Instant::now();
+            // Mientras no termino no escribe nada (S_FALSE); un dispositivo perdido da error.
+            while done == 0 && self.ctx.GetData(&q, Some(&mut done as *mut i32 as *mut _), 4, 0).is_ok() {
+                if t0.elapsed() > std::time::Duration::from_secs(10) {
+                    break;
+                }
+                std::thread::yield_now();
+            }
+        }
     }
 
     pub fn atlas_cols(&self) -> u32 {
@@ -1115,6 +1181,23 @@ impl Renderer {
         self.clear = clear;
         self.set_translucent(hwnd)
     }
+}
+
+/// Lo que ve el overlay (`place_over`): la grilla (izquierda corrida `shift` columnas, arriba,
+/// derecha, abajo), la celda, `Scale` y el cursor, en pixeles de la pantalla. La vista previa de
+/// settings va achicada: `zoom` son pixeles de la grilla por pixel de la pantalla (cells.hlsl), asi
+/// que en la pantalla una celda mide `cell / zoom` y `Scale` tambien se achica (lo que se dibuja con
+/// `DOT * Scale`, una mascota, queda del tamaño que tendria en esa ventana). Multiplicar por `zoom`
+/// corria `Grid.x` (con el cover centrado) a la mitad del dibujo: el overlay no encontraba sus
+/// celdas marca y no dibujaba nada.
+fn over_place(c: &Consts, scale: f32, shift: u16, cursor_cell: Option<(usize, usize, bool)>) -> ([f32; 4], [f32; 2], f32, Option<[f32; 4]>) {
+    let z = if c.zoom > 0.0 { c.zoom.max(1.0) } else { 1.0 };
+    let cell = [c.cell[0] as f32 / z, c.cell[1] as f32 / z];
+    let (x, y) = (c.origin[0] as f32, c.origin[1] as f32);
+    let cursor = cursor_cell.map(|(col, row, wide)| [x + col as f32 * cell[0], y + row as f32 * cell[1], cell[0] * if wide { 2.0 } else { 1.0 }, cell[1]]);
+    let right = x + c.grid[0] as f32 * cell[0];
+    let left = (x + shift as f32 * cell[0]).min(right - cell[0]).max(x);
+    ([left, y, right, y + c.grid[1] as f32 * cell[1]], cell, scale / z, cursor)
 }
 
 /// Si una letra de una celda puede salir mas ancha que la celda y hay que medirla: una sola, fuera
@@ -1378,6 +1461,44 @@ unsafe fn compile(entry: &str, target: &str) -> Result<Vec<u8>> {
     compile_src(SHADER, entry, target)
 }
 
+/// El ultimo dispositivo perdido que ya se conto (`lost`).
+static TOLD: AtomicUsize = AtomicUsize::new(0);
+
+/// Un `Present` que fallo porque se perdio la placa de video (un TDR, un driver nuevo, a veces al
+/// volver de suspender): se rehace todo (`App::recover_gpu`), y queda en events.rs con el motivo, una
+/// vez por dispositivo. `true`: la primera vez, y lo que la colgo fue lo que dibuja Etherm.
+fn lost(device: &ID3D11Device, e: &windows::core::Error) -> bool {
+    let me = device.as_raw() as usize;
+    if ![DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET, DXGI_ERROR_DEVICE_HUNG].contains(&e.code()) || TOLD.swap(me, Ordering::AcqRel) == me {
+        return false;
+    }
+    let why = unsafe { device.GetDeviceRemovedReason() }.err().map_or(HRESULT(0), |r| r.code());
+    crate::events::note(&format!("graphics device lost: Present {:#010x}, reason {:#010x}", e.code().0 as u32, why.0 as u32));
+    why == DXGI_ERROR_DEVICE_HUNG
+}
+
+/// Pruebas (`ETHERM_TEST=1`): con `ETHERM_TEST_LOSE_GPU=N`, el dispositivo que dibuja el cuadro N se da
+/// por perdido. No hay otra forma: D3D11 no deja perder uno a proposito.
+static FAKE_LOST: AtomicUsize = AtomicUsize::new(0);
+
+fn fake_loss(device: &ID3D11Device) -> Option<HRESULT> {
+    static LEFT: std::sync::OnceLock<AtomicUsize> = std::sync::OnceLock::new();
+    if !crate::test_mode() {
+        return None;
+    }
+    let left = LEFT.get_or_init(|| AtomicUsize::new(std::env::var("ETHERM_TEST_LOSE_GPU").ok().and_then(|n| n.parse().ok()).unwrap_or(0)));
+    let n = left.load(Ordering::Acquire);
+    left.store(n.saturating_sub(1), Ordering::Release);
+    if n == 1 {
+        FAKE_LOST.store(device.as_raw() as usize, Ordering::Release);
+    }
+    (FAKE_LOST.load(Ordering::Acquire) == device.as_raw() as usize).then_some(DXGI_ERROR_DEVICE_REMOVED)
+}
+
+fn is_lost(device: &ID3D11Device) -> bool {
+    unsafe { device.GetDeviceRemovedReason() }.is_err() || FAKE_LOST.load(Ordering::Acquire) == device.as_raw() as usize
+}
+
 pub(crate) unsafe fn compile_src(src: &str, entry: &str, target: &str) -> Result<Vec<u8>> {
     let mut code = None;
     let mut errors = None;
@@ -1408,6 +1529,12 @@ pub(crate) unsafe fn compile_src(src: &str, entry: &str, target: &str) -> Result
 }
 
 const D3DCOMPILE_OPTIMIZATION_LEVEL3: u32 = 1 << 15;
+
+/// El vertex shader de pantalla entera, para probar los overlays sin renderer (cover/overlay.rs).
+#[cfg(test)]
+pub(crate) unsafe fn test_vs(device: &ID3D11Device) -> Result<ID3D11VertexShader> {
+    shaders(device).map(|s| s.0)
+}
 
 unsafe fn shaders(device: &ID3D11Device) -> Result<(ID3D11VertexShader, ID3D11PixelShader)> {
     let vsb = bytecode(CELLS_VS, SHADER, "vs", "vs_4_0")?;
@@ -1483,8 +1610,8 @@ const JBM: [&[u8]; 2] = [include_bytes!("../fonts/JetBrainsMono-Regular-latin.wo
 const JBM_EXT: [&[u8]; 2] = [include_bytes!("../fonts/JetBrainsMono-Regular-latin-ext.woff2"), include_bytes!("../fonts/JetBrainsMono-Bold-latin-ext.woff2")];
 const GEIST: &[u8] = include_bytes!("../fonts/GeistMono-latin.woff2");
 const GEIST_EXT: &[u8] = include_bytes!("../fonts/GeistMono-latin-ext.woff2");
-const SYMBOLS: &[u8] = include_bytes!("../../desktop/src/fonts/SymbolsNerdFontMono-Regular.ttf");
-const PXPLUS: &[u8] = include_bytes!("../../desktop/src/fonts/PxPlus_IBM_VGA_8x16.ttf");
+const SYMBOLS: &[u8] = include_bytes!("../../ethereon/src/fonts/SymbolsNerdFontMono-Regular.ttf");
+const PXPLUS: &[u8] = include_bytes!("../../ethereon/src/fonts/PxPlus_IBM_VGA_8x16.ttf");
 
 /// Las familias que trae el exe (ver arriba).
 pub const EMBEDDED_FAMILIES: [&str; 4] = ["JetBrains Mono", "Geist Mono", "PxPlus IBM VGA 8x16", "Symbols Nerd Font Mono"];
@@ -1750,6 +1877,37 @@ mod tests {
         }
     }
 
+    /// Los paneles de embed despues de perder la placa de video: cada uno pasa al dispositivo nuevo en
+    /// su misma ventana, y las letras de uno viejo no se mezclan con las del nuevo.
+    #[test]
+    fn panes_move_to_a_new_device() {
+        use windows::core::w;
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        let style = resolve(&Config::default(), &Env::default()).style;
+        let window = || unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), PCWSTR::null(), WS_POPUP, 0, 0, 80, 60, None, None, None, None).unwrap() };
+        let (one, two) = (window(), window());
+        let mut old = Renderer::prepare(&style, 96, Kind::Warp).unwrap();
+        let mut a = old.attach_shared(one, &style, 96).unwrap();
+        let mut b = old.attach_shared(two, &style, 96).unwrap();
+        assert!(Rc::ptr_eq(&a.gl, &b.gl) && !a.lost());
+        a.resize(80, 60).unwrap();
+        let mut new = Renderer::prepare(&style, 96, Kind::Warp).unwrap();
+        a.renew(&mut new, one, &style, 96).unwrap();
+        assert!(a.device == new.device && a.gl.borrow().device == new.device && (a.width, a.height) == (80, 60));
+        a.draw(&[], &Consts::default(), &[]).unwrap();
+        // El que todavia no se rehizo cambia de fuente: sus letras siguen en su dispositivo.
+        b.set_font(&style, 120).unwrap();
+        assert!(b.gl.borrow().device == old.device);
+        a.set_font(&style, 120).unwrap();
+        assert!(a.gl.borrow().device == new.device);
+        b.renew(&mut new, two, &style, 120).unwrap();
+        assert!(Rc::ptr_eq(&a.gl, &b.gl));
+        drop((a, b));
+        unsafe {
+            let _ = (DestroyWindow(one), DestroyWindow(two));
+        }
+    }
+
     #[test]
     fn cell_metrics() {
         let (m, pad) = cell(1.0, 1.0);
@@ -1762,6 +1920,22 @@ mod tests {
         assert_eq!((m.cell_w, m.cell_h, pad), (9, 23, -1.0));
         let (m, pad) = cell(1.0, 1.2);
         assert_eq!((m.cell_w, pad), (12, 1.0));
+    }
+
+    /// La vista previa achicada: el overlay ve las celdas y `Scale` del tamaño que salen en la
+    /// pantalla, y la grilla corrida lo mismo que el cover centrado (ahi estan las celdas marca de
+    /// la columna 1).
+    #[test]
+    fn overlay_sees_the_shrunk_preview() {
+        let c = Consts { cell: [8, 16], origin: [100, 50], grid: [192, 47], zoom: 2.0, ..Default::default() };
+        let (grid, cell, scale, cursor) = over_place(&c, 1.5, 16, Some((3, 2, false)));
+        assert_eq!((cell, scale), ([4.0, 8.0], 0.75));
+        assert_eq!(grid, [100.0 + 16.0 * 4.0, 50.0, 100.0 + 192.0 * 4.0, 50.0 + 47.0 * 8.0]);
+        assert_eq!(cursor, Some([112.0, 66.0, 4.0, 8.0]));
+        // Sin achicar (una pestaña, --check-design), como siempre.
+        let c = Consts { zoom: 1.0, ..c };
+        let (grid, cell, scale, _) = over_place(&c, 1.5, 16, None);
+        assert_eq!((grid[0], grid[2], cell, scale), (100.0 + 16.0 * 8.0, 100.0 + 192.0 * 8.0, [8.0, 16.0], 1.5));
     }
 
     #[test]

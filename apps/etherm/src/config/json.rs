@@ -8,9 +8,14 @@
 //!   Code) completa las claves, muestra la ayuda de cada una y marca los valores que no sirven.
 //! - `etherm.toml` sigue siendo la config. `etherm.json` es otra forma de verla y existe solo si se
 //!   pidio (settings: "Edit as JSON"). Mientras existe, `sync` (al cargar la config) los mantiene
-//!   iguales: si dicen distinto, gana el que se guardo ultimo. El JSON nuevo se pasa al TOML (solo
-//!   las claves que cambian, los comentarios quedan); el TOML nuevo reescribe el JSON. Un JSON con
-//!   errores no se usa: el aviso dice donde.
+//!   iguales: si dicen distinto, gana el que se edito. El JSON editado se pasa al TOML (solo las
+//!   claves que cambian, los comentarios quedan); el TOML editado reescribe el JSON. Un JSON con
+//!   errores no se usa ni se pisa: el aviso dice donde.
+//! - Cual se edito lo dice `.etherm.sync.json`, lo ultimo en que coincidieron, y no la fecha: volver
+//!   a poner un TOML viejo tambien es editarlo. Con los dos cambiados se juntan opcion por opcion, y
+//!   una que falta en el JSON queda: puede ser de una version de Etherm mas nueva que la que lo
+//!   escribio (varias versiones andan a la vez: las shells siguen despues de actualizar).
+//! - Al reescribir el JSON quedan las claves que esta version no conoce, por lo mismo.
 //! - Copiar y pegar (settings, la paleta, `--export-config` / `--import-config`): el mismo texto.
 //!   Pegar reemplaza todas las opciones (lo que no esta vuelve a su valor por defecto).
 
@@ -18,12 +23,14 @@ use std::path::Path;
 
 use serde_json::{json, Map, Value as J};
 
-use super::file::{is_table, lookup, Issue};
+use super::file::{is_old, is_table, lookup, Issue};
 use super::schema::{Kind, Value};
 use super::{sections, Config};
 
 pub const FILE: &str = "etherm.json";
 pub const SCHEMA: &str = "etherm.schema.json";
+/// Lo ultimo en que coincidieron `etherm.toml` y `etherm.json` (ver arriba).
+const SYNCED: &str = ".etherm.sync.json";
 
 fn to_j(v: &Value) -> J {
     match v {
@@ -91,11 +98,14 @@ fn issue(line: usize, col: usize, message: String, error: bool) -> Issue {
 }
 
 fn walk(o: &Map<String, J>, prefix: &str, cfg: &mut Config, issues: &mut Vec<Issue>) {
-    for (k, v) in o {
+    // Primero los nombres viejos (`"splash"`): si tambien esta el nuevo, gana el nuevo.
+    let full = |k: &str| if prefix.is_empty() { k.to_string() } else { format!("{prefix}.{k}") };
+    let (old, new): (Vec<_>, Vec<_>) = o.iter().partition(|(k, _)| is_old(&full(k)));
+    for (k, v) in old.into_iter().chain(new) {
         if prefix.is_empty() && k == "$schema" {
             continue;
         }
-        let key = if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") };
+        let key = full(k);
         if let Some(s) = lookup(&key) {
             if let Err(e) = from_j(v).and_then(|val| (s.set)(cfg, &val)) {
                 issues.push(issue(0, 0, format!("{key}: {e}"), true));
@@ -175,6 +185,68 @@ pub fn schema() -> J {
     })
 }
 
+/// Las claves de `o` que esta version no conoce, en `out` con su camino.
+fn unknown(o: &Map<String, J>, prefix: &str, out: &mut Vec<(Vec<String>, J)>, path: &mut Vec<String>) {
+    for (k, v) in o {
+        if prefix.is_empty() && k == "$schema" {
+            continue;
+        }
+        let key = if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") };
+        path.push(k.clone());
+        if lookup(&key).is_none() {
+            match v {
+                J::Object(t) if is_table(&key) => unknown(t, &key, out, path),
+                _ => out.push((path.clone(), v.clone())),
+            }
+        }
+        path.pop();
+    }
+}
+
+/// El texto de `cfg` con lo que `old` (el JSON que habia) tiene y esta version no conoce.
+fn text_keeping(cfg: &Config, old: Option<&str>) -> String {
+    let mut extra = Vec::new();
+    if let Some(J::Object(o)) = old.and_then(|t| serde_json::from_str(t.trim_start_matches('\u{feff}')).ok()) {
+        unknown(&o, "", &mut extra, &mut Vec::new());
+    }
+    if extra.is_empty() {
+        return to_text(cfg);
+    }
+    let mut j = to_json(cfg);
+    for (path, v) in extra {
+        let (leaf, parents) = path.split_last().unwrap();
+        let mut cur = &mut j;
+        for p in parents {
+            cur = &mut cur[p.as_str()]; // crea la tabla si falta
+        }
+        cur[leaf.as_str()] = v;
+    }
+    let mut t = serde_json::to_string_pretty(&j).unwrap_or_default();
+    t.push('\n');
+    t
+}
+
+/// Lo ultimo en que coincidieron los dos archivos, si se sabe.
+fn synced(dir: &Path) -> Option<Config> {
+    let (cfg, issues) = parse(&std::fs::read_to_string(dir.join(SYNCED)).ok()?);
+    (!issues.iter().any(|i| i.error)).then_some(cfg)
+}
+
+/// Los dos archivos dicen `cfg`. Solo escribe si no era eso lo que se sabia.
+fn agree(dir: &Path, cfg: &Config) {
+    if synced(dir).as_ref() != Some(cfg) {
+        let _ = crate::shell::prompt::write_if_changed(&dir.join(SYNCED), &to_text(cfg));
+    }
+}
+
+/// `etherm.json` tiene algo que todavia no paso al TOML: un cambio que nadie leyo, o uno con errores
+/// (a medio escribir). Eso no se pisa.
+fn pending(dir: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(dir.join(FILE)) else { return false };
+    let (cfg, issues) = parse(&text);
+    issues.iter().any(|i| i.error) || synced(dir).is_some_and(|s| s != cfg)
+}
+
 /// Escribe `etherm.json` (y su esquema) con `cfg`, si cambio.
 pub fn write(dir: &Path, cfg: &Config) -> Result<(), String> {
     let io = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
@@ -183,14 +255,40 @@ pub fn write(dir: &Path, cfg: &Config) -> Result<(), String> {
     st.push('\n');
     crate::shell::prompt::write_if_changed(&sp, &st).map_err(|e| io(&sp, e))?;
     let p = dir.join(FILE);
-    crate::shell::prompt::write_if_changed(&p, &to_text(cfg)).map(|_| ()).map_err(|e| io(&p, e))
+    let old = std::fs::read_to_string(&p).ok();
+    crate::shell::prompt::write_if_changed(&p, &text_keeping(cfg, old.as_deref())).map_err(|e| io(&p, e))?;
+    agree(dir, cfg);
+    Ok(())
+}
+
+/// Para "Edit as JSON": el archivo con `cfg`, salvo que ya haya uno a medio editar.
+pub fn write_to_edit(dir: &Path, cfg: &Config) -> Result<(), String> {
+    if pending(dir) {
+        return Ok(());
+    }
+    write(dir, cfg)
 }
 
 /// Si hay `etherm.json`, lo deja al dia con `cfg` (la config que se acaba de guardar en el TOML).
-pub fn refresh(dir: &Path, cfg: &Config) {
-    if dir.join(FILE).is_file() {
-        let _ = write(dir, cfg);
+/// false: tiene cambios sin leer o errores, y queda como esta (lo resuelve `sync`).
+pub fn refresh(dir: &Path, cfg: &Config) -> bool {
+    if !dir.join(FILE).is_file() {
+        return true;
     }
+    !pending(dir) && write(dir, cfg).is_ok()
+}
+
+/// Los dos cambiaron desde `base`: de cada opcion, el cambio que haya. Si la cambiaron los dos, la
+/// del JSON solo si es el mas nuevo; una que falta en el JSON queda como en el TOML.
+fn merge(base: &Config, toml: &Config, json: &Config, json_newer: bool) -> Config {
+    let mut out = toml.clone();
+    for s in sections::all() {
+        let (b, t, j) = ((s.get)(base), (s.get)(toml), (s.get)(json));
+        if j != b && !s.is_default(json) && (t == b || json_newer) {
+            let _ = (s.set)(&mut out, &j);
+        }
+    }
+    out
 }
 
 /// Lo que dejo `sync`.
@@ -210,6 +308,7 @@ pub fn sync(dir: &Path, toml_cfg: &Config) -> Option<Synced> {
         return Some(Synced { cfg: toml_cfg.clone(), issues });
     }
     if json_cfg == *toml_cfg {
+        agree(dir, &json_cfg);
         return Some(Synced { cfg: json_cfg, issues });
     }
     let tp = dir.join(super::file::FILE);
@@ -220,18 +319,28 @@ pub fn sync(dir: &Path, toml_cfg: &Config) -> Option<Synced> {
         _ => false,
     };
     let mut issues = issues;
-    if json_newer {
-        if let Err(e) = super::file::save_changes(&tp, toml_cfg, &json_cfg) {
+    let cfg = match synced(dir) {
+        // Sin TOML (se borro) y con JSON: se vuelve a armar del JSON.
+        _ if !tp.exists() => json_cfg.clone(),
+        Some(base) if base == json_cfg => toml_cfg.clone(),
+        Some(base) if base == *toml_cfg => json_cfg.clone(),
+        Some(base) => merge(&base, toml_cfg, &json_cfg, json_newer),
+        // La primera vez (un JSON de una version de antes): el que se guardo ultimo.
+        None if json_newer => json_cfg.clone(),
+        None => toml_cfg.clone(),
+    };
+    if cfg != *toml_cfg {
+        if let Err(e) = super::file::save_changes(&tp, toml_cfg, &cfg) {
             issues.push(issue(0, 0, format!("could not write {}: {e}", super::file::FILE), true));
             return Some(Synced { cfg: toml_cfg.clone(), issues });
         }
-        Some(Synced { cfg: json_cfg, issues })
-    } else {
-        if let Err(e) = write(dir, toml_cfg) {
-            issues.push(issue(0, 0, e, false));
-        }
-        Some(Synced { cfg: toml_cfg.clone(), issues })
     }
+    if cfg == json_cfg {
+        agree(dir, &cfg);
+    } else if let Err(e) = write(dir, &cfg) {
+        issues.push(issue(0, 0, e, false));
+    }
+    Some(Synced { cfg, issues })
 }
 
 #[cfg(test)]
@@ -241,7 +350,7 @@ mod tests {
 
     fn sample() -> Config {
         let (cfg, issues) = super::super::file::parse(
-            "[font]\nsize = 13.5\nfallback = [\"Consolas\"]\n[startup]\nsplash = \"off\"\n[prompt]\nengine = \"off\"\n[prompt.show]\ngit = false\n[keys]\n\"ctrl+shift+t\" = \"new_tab\"\n\"shift+enter\" = { send = \"\\u001b\\r\" }\n[profile.lab]\ncommand = \"ssh lab\"\n[profile.lab.font]\nsize = 14\n[[highlight.rule]]\nregex = 'ERR'\nfg = \"ansi:1\"\n",
+            "[font]\nsize = 13.5\nfallback = [\"Consolas\"]\n[startup]\ncover = \"off\"\n[prompt]\nengine = \"off\"\n[prompt.show]\ngit = false\n[keys]\n\"ctrl+shift+t\" = \"new_tab\"\n\"shift+enter\" = { send = \"\\u001b\\r\" }\n[profile.lab]\ncommand = \"ssh lab\"\n[profile.lab.font]\nsize = 14\n[[highlight.rule]]\nregex = 'ERR'\nfg = \"ansi:1\"\n",
         );
         assert!(issues.is_empty(), "{issues:?}");
         cfg
@@ -299,7 +408,7 @@ mod tests {
             assert!(cur.get("description").is_some() && cur.get("default").is_some(), "{}", set.key);
         }
         assert_eq!(s["properties"]["font"]["properties"]["size"]["anyOf"][1], json!({ "const": "auto" }));
-        assert_eq!(s["properties"]["startup"]["properties"]["splash"]["enum"], json!(["auto", "off"]));
+        assert_eq!(s["properties"]["startup"]["properties"]["cover"]["enum"], json!(["auto", "off"]));
         assert_eq!(s["properties"]["prompt"]["properties"]["engine"]["enum"], json!(["athanor", "custom", "file", "off"]));
     }
 
@@ -348,5 +457,110 @@ mod tests {
         assert!(l4.message().unwrap().starts_with("etherm.json:1:"), "{:?}", l4.message());
         assert_eq!(std::fs::read_to_string(&tp).unwrap(), "[font]\nsize = 11\n");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Una carpeta con los dos archivos ya iguales (`toml` y su JSON), y como cargarla.
+    fn both(name: &str, toml: &str) -> (std::path::PathBuf, impl Fn() -> crate::config::Loaded) {
+        let d = dir(name);
+        std::fs::write(d.join(super::super::file::FILE), toml).unwrap();
+        let env = crate::config::presets::Env { config: Some(d.clone()), ..Default::default() };
+        let load = move || crate::config::load_with(&env, None);
+        write(&d, &load().cfg).unwrap();
+        load();
+        (d, load)
+    }
+
+    fn read(d: &Path, f: &str) -> String {
+        std::fs::read_to_string(d.join(f)).unwrap()
+    }
+
+    const TOML: &str = super::super::file::FILE;
+
+    /// Un Etherm de antes (una shell que siguio andando despues de actualizar) guarda una opcion y
+    /// reescribe el JSON sin las que no conoce: en el TOML quedan todas.
+    #[test]
+    fn an_older_etherm_does_not_delete_newer_settings() {
+        let (d, load) = both("older", "# mio\n[font]\nsize = 12\n[startup]\nload_time = true # nueva\n");
+        std::fs::write(d.join(TOML), "# mio\n[font]\nsize = 14\n[startup]\nload_time = true # nueva\n").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(d.join(FILE), "{ \"font\": { \"size\": 14 } }").unwrap();
+        let l = load();
+        assert_eq!((l.cfg.font.size, l.cfg.startup.load_time), (Auto::Set(14.0), true));
+        assert!(read(&d, TOML).contains("load_time = true # nueva"));
+        assert!(read(&d, FILE).contains("load_time"), "el JSON vuelve a tenerla");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Y esta version no borra del JSON las que no conoce ella.
+    #[test]
+    fn unknown_keys_survive_a_rewrite() {
+        let (d, load) = both("unknown", "[font]\nsize = 12\n");
+        std::fs::write(d.join(FILE), "{ \"font\": { \"size\": 12, \"glow\": 3 }, \"future\": { \"a\": [1] }, \"window\": { \"cape\": true } }").unwrap();
+        std::fs::write(d.join(TOML), "[font]\nsize = 15\n").unwrap();
+        assert_eq!(load().cfg.font.size, Auto::Set(15.0));
+        let j: J = serde_json::from_str(&read(&d, FILE)).unwrap();
+        assert_eq!((&j["font"]["size"], &j["font"]["glow"], &j["future"]["a"][0], &j["window"]["cape"]), (&json!(15), &json!(3), &json!(1), &json!(true)));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Gana el que se edito, no el de fecha mas nueva: un TOML viejo que se vuelve a poner vale.
+    #[test]
+    fn an_older_toml_put_back_wins() {
+        let (d, load) = both("restore", "[font]\nsize = 12\n");
+        let tp = d.join(TOML);
+        std::fs::write(&tp, "[font]\nsize = 9\n").unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(86_400);
+        std::fs::File::options().write(true).open(&tp).unwrap().set_modified(old).unwrap();
+        assert_eq!(load().cfg.font.size, Auto::Set(9.0));
+        assert_eq!(read(&d, TOML), "[font]\nsize = 9\n");
+        assert!(read(&d, FILE).contains("\"size\": 9"));
+        // Sacar una opcion del JSON la vuelve a su valor por defecto, como siempre.
+        std::fs::write(d.join(FILE), "{}").unwrap();
+        assert!(load().cfg == Config::default());
+        assert!(!read(&d, TOML).contains("size"));
+        // Y con el TOML borrado se arma del JSON.
+        std::fs::write(d.join(FILE), "{ \"font\": { \"size\": 11 } }").unwrap();
+        load();
+        std::fs::remove_file(&tp).unwrap();
+        assert_eq!(load().cfg.font.size, Auto::Set(11.0));
+        assert!(read(&d, TOML).contains("size = 11"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Cambiar algo en settings con el JSON a medio editar no lo pisa; al corregirlo se juntan los
+    /// dos cambios.
+    #[test]
+    fn a_half_edited_json_is_not_overwritten() {
+        let (d, load) = both("half", "[font]\nsize = 12\n");
+        let half = "{ \"font\": { \"size\": 12 }, \"startup\": { \"load_time\": } }";
+        std::fs::write(d.join(FILE), half).unwrap();
+        // Lo que hace settings al guardar.
+        let was = load().cfg;
+        let mut cfg = was.clone();
+        cfg.font.size = Auto::Set(16.0);
+        super::super::file::save_changes(&d.join(TOML), &was, &cfg).unwrap();
+        assert!(!refresh(&d, &cfg));
+        write_to_edit(&d, &cfg).unwrap();
+        assert_eq!(read(&d, FILE), half);
+        assert_eq!(load().cfg.font.size, Auto::Set(16.0));
+        std::fs::write(d.join(FILE), half.replace("\"load_time\": }", "\"load_time\": true }")).unwrap();
+        let l = load();
+        assert_eq!((l.cfg.font.size, l.cfg.startup.load_time), (Auto::Set(16.0), true));
+        assert!(refresh(&d, &l.cfg));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// `"splash"` (el nombre de antes) se lee igual que `"cover"`; con los dos gana `"cover"`, y al
+    /// escribir sale `"cover"`.
+    #[test]
+    fn old_names_in_json() {
+        let (a, ia) = parse(r#"{"splash": {"design": "crypt", "gap": 2, "media": {"width": 30}}, "startup": {"splash": "off"}}"#);
+        let (b, ib) = parse(r#"{"cover": {"design": "crypt", "gap": 2, "media": {"width": 30}}, "startup": {"cover": "off"}}"#);
+        assert!(ia.is_empty() && ib.is_empty(), "{ia:?} {ib:?}");
+        assert!(a == b && a.cover.design == "crypt");
+        let (c, _) = parse(r#"{"cover": {"gap": 5}, "splash": {"gap": 2, "padding_top": 3}}"#);
+        assert_eq!((c.cover.gap, c.cover.padding_top), (Auto::Set(5), Auto::Set(3)));
+        let t = to_text(&a);
+        assert!(t.contains("\"cover\"") && !t.contains("splash"), "{t}");
     }
 }

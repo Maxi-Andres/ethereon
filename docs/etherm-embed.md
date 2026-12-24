@@ -27,7 +27,7 @@ installer) but is not the main path anymore.
 One Etherm **host process per Ethereon process**: `etherm.exe --embed <parent-hwnd>` started by
 Ethereon's Rust side with piped stdin/stdout. It hosts any number of **panes**; each pane is a
 `WS_CHILD | WS_CLIPSIBLINGS` window of Ethereon's top-level HWND (cross-process child windows are
-legal Win32) with one session, no title bar, no tab strip, no window frame, no splash/resize of the
+legal Win32) with one session, no title bar, no tab strip, no window frame, no cover/resize of the
 parent. Rendering, ConPTY, config, highlighting, search, hints, settings drawer: the same code as a
 normal Etherm tab. Shared glyph atlas and device across panes (fast open: target < 30 ms from `open`
 to first frame with the host already running; the host is started lazily on the first pane, or at
@@ -42,18 +42,20 @@ Ethereon → Etherm (stdin):
 
 | op | fields | meaning |
 |---|---|---|
-| `open` | `id` (u64), `shell` (Ethereon local shell id or null = default), `cwd` (string or null), `rect` [x,y,w,h], `visible` bool, `focus` bool, `env` (object, optional: extra environment variables for the shell, `ETHEREON_TERMINAL`) | create a pane |
+| `open` | `id` (u64), `shell` (Ethereon local shell id or null = default), `cwd` (string or null), `rect` [x,y,w,h], `visible` bool, `focus` bool, `settings` bool (optional, default false), `env` (object, optional: extra environment variables for the shell, `ETHEREON_TERMINAL`) | create a pane. `settings`: a pane that shows Etherm's Settings (see "Settings in a tab" below) |
 | `bounds` | `id`, `rect` | move / resize (coalesce: only the last per id per tick matters) |
-| `visible` | `id`, `visible` | show / hide (tab switched away, workspace member hidden) |
+| `visible` | `id`, `visible` | show / hide (tab switched away, workspace member hidden). The first show of a pane waits up to 0.2 s for its design's overlay and its cover, so the first frame seen already has them |
 | `holes` | `id`, `rects` [[x,y,w,h]...] (parent client coords) | Ethereon overlays covering the pane: exclude them with `SetWindowRgn` so the webview shows through. Empty list = whole pane |
 | `shape` | `id`, `radius` (physical px, 0 = square) | inner corner radius of the card holding the pane: the window region gets rounded corners so the card's border shows. Ethereon reads it from the closest `.card` (`border-radius` minus `border-width`) |
 | `theme` | `colors` {`bg`,`fg`,`cursor`,`selection`,`dim`,`accent`,`ansi` [16], `fonts` [..], `size`, `syntax`} or null | Ethereon's terminal as its xterm tabs draw it: colors as opaque hex (`selection` may be `#rrggbbaa`), the `termFont()` families in order (no quotes, no generic names), the size in CSS px including zoom, and whether output highlighting is on. A following pane uses all of it (the font list goes first, with `X` tried before `X Variable`) and draws its own background fully transparent, so Ethereon's card (`--term-bg`, opacity and blur) shows through exactly as under xterm. Applied to every pane whose effective config follows Ethereon (`config::follows_ethereon`: preset `ethereon` or `none`, with scheme `auto` or `ethereon-neovim` and no `scheme_light`). Following Ethereon is a choice like any other preset: `modern` (the factory default), athanor, Dark+ and any other scheme keep their own colors. Sent after `keys` at start and whenever the theme changes; null = back to each pane's own colors |
-| `focus` | `id` | give keyboard focus to the pane |
-| `blur` | — | Ethereon took focus back (webview); stop drawing the focused cursor. Ignored by the pane that holds the keyboard focus again by the time it arrives |
+| `focus` | `id` | give keyboard focus to the pane, only if Ethereon's window is the active one. A hidden pane takes it when it is shown (see "Focus and keys") |
+| `blur` | — | Ethereon took focus back (webview); stop drawing the focused cursor. Ignored by the pane that holds the keyboard focus again by the time it arrives. A hidden pane waiting for focus stops waiting |
 | `input` | `id`, `text` | type text into the pane's shell (snippets, paste from Ethereon) |
 | `keys` | `chords` ["ctrl+t","ctrl+tab",...] | chords Etherm must NOT handle in panes, but forward as `key` events. Sent once after start and whenever Ethereon's shortcut prefs change |
 | `close` | `id` | kill the pane's session and destroy its window |
-| `quit` | — | close everything and exit (also: stdin EOF = quit) |
+| `detach` | `pipe`, `owner` | before an update: keep the shells, wait for the new Ethereon on `\\.\pipe\<pipe>.ops` / `.ev` (see below) |
+| `attach` | — | the update failed: back to stdin only |
+| `quit` | — | close everything and exit (also: stdin EOF = quit, unless detached) |
 
 Etherm → Ethereon (stdout; nothing else may be printed on stdout):
 
@@ -69,8 +71,27 @@ Etherm → Ethereon (stdout; nothing else may be printed on stdout):
 | `bell` | `id` | bell |
 | `exit` | `id`, `code` | the shell exited (Ethereon closes the tab like a local tab) |
 | `error` | `id` (optional), `message` | something failed |
+| `detached` | `pipe`, `pid` | answer to `detach`: the pipes exist |
+| `panes` | `panes` [{id, cwd, title, exited}] | to the Ethereon that connected through the pipes: the panes still alive |
 
-Shell ids map like `apps/desktop/src-tauri/src/etherm.rs::shell_args` (powershell, cmd, wsl, gitbash,
+### Updating without cutting the shells
+
+Added in December 2026 so Claude Code sessions in Etherm tabs survive an Ethereon update.
+`updater::prepare` (before the installer) sends `detach` to every Etherm host that has panes and
+writes the pipes, the hosts' pids and the last pane id into `relaunch.json`. The installer closes
+Ethereon; the hosts keep their sessions as orphans. The new version (`etherm::adopt` at startup)
+connects to the pipes, checks the server pid, and registers the panes with no window. The saved
+session keeps each Etherm tab's pane id (`eid`), so `restoreSession` attaches the same pane
+(`reparent`); panes that are not in the session (vault locked at update time) open in new tabs, and a
+shell that exited meanwhile closes its tab once it is drawn again. New pane ids start after the old
+ones. Several hosts can be alive at once: each pane remembers its host (`Embeds::panes`), new panes go
+to the installed version, and an adopted host quits when its last pane closes. If the install fails,
+`attach` restores the old behavior. Rehearse it in a debug build with `ETHEREON_TEST=1` by invoking
+`update_rehearse` (everything but the installer, then the app exits); start it again and the tabs come
+back with their shells. Only Etherm tabs are covered: Ethereon's own xterm tabs and SSH sessions are
+still restored as before (reconnected, with the old text).
+
+Shell ids map like `apps/ethereon/src-tauri/src/etherm.rs::shell_args` (powershell, cmd, wsl, gitbash,
 pwsh/null = default). If the host process dies, Ethereon shows each pane's "process ended" state with a
 Reopen button (like a dropped connection) and restarts the host on demand.
 
@@ -80,6 +101,76 @@ Clicking the child focuses it (Windows attaches the input queues of parent and c
 Etherm reports `focus`. Ethereon gives focus with `focus`; when the webview is clicked it takes focus
 by itself and Ethereon sends `blur`. Chords listed in `keys` are forwarded, everything else is the
 terminal's (Ctrl+C/V/F, Ctrl+, etc. stay Etherm's). Alt+F4 / window keys must reach the top-level window.
+
+How it works now (December 2026, after "Ctrl+Tab to an Etherm tab and typing goes nowhere"):
+
+- **Who decides the window is in front.** `etherm_pane_open` and `etherm_pane_focus` ask Windows:
+  the window must be the active window of its thread's input queue (`GetGUIThreadInfo`), and the
+  foreground window when this desktop has one (`etherm_focus.rs`). Never Tauri's `isFocused`: tao
+  computes it from the top-level window's own `WM_SETFOCUS` / `WM_KILLFOCUS`, and as soon as the
+  webview or a pane (both children) takes the keyboard, the top-level gets `WM_KILLFOCUS`, so it is
+  `false` while the window is in front. The frontend used it to decide whether to send `focus`, so
+  `focus` was almost never sent.
+- **Etherm checks again** (`embed.rs`, `focus_plan`): nothing if Ethereon's window is not the active
+  one (`GetActiveWindow` of the shared queue; `SetFocus` would activate it), nothing if the pane
+  already has focus. A hidden pane does not take focus: Ethereon asks for it as soon as the active
+  tab changes, and the pane is shown two frames later (`SHOW_AFTER`, or later while it waits for its
+  cover). `SetFocus` on a hidden child works, and the keys would go to a terminal nobody sees, so
+  the pane takes it when it is shown, unless another `focus`, a `blur`, hiding or closing it comes
+  first. Etherm doesn't report a `focus` event for a `SetFocus` it did for Ethereon, also when the
+  `WM_SETFOCUS` arrives with the pane busy and `sync_focus` handles it later.
+- **Hiding the pane that has the keyboard** (switching away from an Etherm tab) sends focus to the
+  parent window: wry's subclass passes it to the webview (`MoveFocus`), which is right for a
+  non-Etherm tab. Switching to another Etherm tab, its `focus` arrives before or after that and wins
+  either way (tried with the second pane's `focus` 0 to 25 ms after the hide).
+- **Forwarded chords** (`onKey` in `lib/etherm.svelte.ts`): after the chord runs, the keyboard goes
+  to the webview only if what is open needs it: a text field, New tab, a menu, dialog, list or the
+  Drawer (`takesKeys` in `lib/overlay.ts`). A toast, a tooltip, the drag label or the dev debug
+  panel float over the terminal but don't take keys; before, any of them on screen left the
+  keyboard in the webview after Ctrl+Tab.
+- **Coming back to Ethereon** (Alt+Tab, the taskbar, the global hotkey): Windows gives focus to the
+  top-level window on `WM_ACTIVATE`, and wry passes it to the webview. Ethereon subclasses each
+  window that has panes (`etherm_focus::track`) and does what the dialog manager does: on
+  `WA_INACTIVE` it remembers the `EthermPane` child that had focus; on `WA_ACTIVE` (keyboard
+  activation), if that pane is still visible, it gets the focus back and the default (webview) is
+  skipped. A window activated while minimized keeps the pane until the `WM_SETFOCUS` that comes
+  when it is restored. With a click (`WA_CLICKACTIVE`) the click decides: a click on the pane
+  focuses it by itself, and giving it back to the pane on a click in the UI would make the UI react
+  to a focus it didn't ask for.
+- **Modifiers.** Etherm reads modifiers with `GetKeyState`, and the pane's thread shares the input
+  queue (and its key state) with Ethereon's and the webview's (checked: `GetGUIThreadInfo` of the
+  Etherm thread reports the same active and focus windows). A Ctrl released while the webview has
+  the keyboard is seen by the pane: no stuck modifier after Ctrl+Tab.
+
+**How this was tested.** On a separate hidden desktop (`CreateDesktop` + `lpDesktop`, so nothing on
+the user's desktop changes), with the debug Ethereon (not `ETHEREON_TEST`, so its window is the
+active one there), the real `etherm --embed` with `ETHERM_TEST=1`, CDP for the webview's keys
+and state, `WM_TEST` for keys inside a pane, and a helper on that desktop reading
+`GetGUIThreadInfo` (where the keyboard is). Before the fix: a new Etherm tab and Ctrl+Tab to an
+Etherm tab left the keyboard in the webview (`isFocused` was `false` with the window active).
+After: New Etherm tab, Ctrl+Tab from the webview to an Etherm tab, Ctrl+Tab forwarded from a pane
+to another Etherm tab (also with a toast on screen) and to the vault tab, New tab and Esc, lock and
+unlock all leave the keyboard where expected. `WM_ACTIVATE` was sent by hand (`WA_INACTIVE` then
+`WA_ACTIVE`): the pane keeps the keyboard; with `WA_CLICKACTIVE` it goes to the webview, which is
+what every keyboard activation did before; `WA_ACTIVE` with the minimized flag, then the
+`WM_SETFOCUS`, gives it back to the pane. A real Alt+Tab or restore from the taskbar was not tried
+(it needs the user's desktop).
+
+### Drag and drop
+
+Each pane registers its own OLE drop target (`RegisterDragDrop` on the pane HWND, `dragdrop.rs`);
+nothing goes over the protocol. OLE looks for the target from the window under the mouse upwards, so
+a pane (a child window above the webview, cross-process) gets the drop before Ethereon's webview, and
+in a tiled tab each pane gets the drops over it. A drop over Ethereon's UI, or over a `holes` rect
+(the region is cut out, so `WindowFromPoint` returns the webview there), still goes to the webview
+and Ethereon's `onDragDropEvent` (TermPane's own drop, SFTP uploads). wry registers its targets
+only on the webview's windows, so it never sees the panes. After a drop the pane brings Ethereon's
+window to the front (`SetForegroundWindow` of the root, allowed to the drop target) and takes the
+keyboard 60 ms later, once Ethereon has handled its activation (and reports `focus`, like a click).
+
+Etherm panes are local shells: an `ssh` run inside one is detected from the shell's process tree
+and the drop is refused with a hint. Uploading the files instead (as Ethereon's SSH tabs do with
+`termPasteFiles`) would need the vault host behind that `ssh`, which the pane doesn't know.
 
 ### Airspace
 
@@ -131,7 +222,8 @@ orphan, which gets a new pane window).
 7. Chords: Ethereon's format (`Ctrl+Shift+T`, `Ctrl+,`, `Win+…`) or Etherm's; exact modifiers;
    `key.chord` is the string as sent, except `…+Arrows`, which reports the arrow pressed. Bad
    chords → one `error` (no id); the valid ones still apply. Do **not** list Ctrl+, / Ctrl+C /
-   Ctrl+V / Ctrl+F / Ctrl+Shift+P (Etherm's own). Etherm's tab actions (new tab, close tab,
+   Ctrl+V / Ctrl+F / Ctrl+Shift+P (Etherm's own), nor Ctrl+Shift+S (Etherm's live settings; no
+   Ethereon action uses it by default). Etherm's tab actions (new tab, close tab,
    next tab, go to tab, new window) do nothing inside a pane: their chords go to the shell unless
    Ethereon lists them.
 8. Errors from ops on unknown panes: `error {id, message: "no pane N"}`.
@@ -141,12 +233,16 @@ orphan, which gets a new pane window).
 - The first pane after a lazy host start waits for the GPU device (~200 ms): start the host when
   Ethereon starts if Etherm is the default for local terminals (as planned). No WARP-first path.
 - `focus` op and click-to-focus are implemented (`SetFocus`, `WM_SETFOCUS` → `focus`) but not
-  exercised by the harness (it would activate test windows); check in the integration.
+  exercised by the harness (it would activate test windows). Checked in the integration on a hidden
+  desktop (see "Focus and keys").
 - Holes and reparent were verified through `PrintWindow(PW_RENDERFULLCONTENT)` captures (DWM
   composition), not on screen over a real WebView2.
 - Modifier key-up is not reported: Ethereon's "move pane, it moves when you let go" gets each
   arrow as a `key` but not the release.
-- A GPU reset (driver update) is not recovered in panes (logged on stderr).
+- A GPU reset (driver update) is not recovered in panes (logged in `events.log`, see `docs/DEBUG.md`).
+- An adopted host keeps running the code of its version. If a newer version renames a config key
+  (`[splash]` → `[cover]` in 0.16), the old host reads it as unknown and that setting falls back to
+  its default in its panes (a design's overlay disappears). Reopening the tab moves it to the current host.
 - Profiles with their own `[profile.x.appearance]` share one per-thread "look" with the other
   panes (last one published wins until the next config change).
 - Taskbar flash, long-command and trigger taskbar notifications are not done by panes (Ethereon
@@ -164,6 +260,19 @@ Ctrl Shift E and the global hotkey's "Open the folder in: Etherm" open an Etherm
 opens a separate Etherm window any more: the tray item, the Open button, "Keep Etherm ready"
 (autostart), the tab menu's "Open in Etherm" window, QuickOpen's Ctrl Enter and `etherm_open` /
 `etherm_set_ready` are gone. A local xterm tab's menu has "Open in an Etherm tab".
+
+**Settings in a tab** (December 2026). Settings → Etherm → "Open Etherm settings" used to start
+`etherm --settings` in its own window; now it opens an "Etherm settings" tab (or goes to the one
+already open in that window). The tab is an Etherm pane opened with `open {settings: true}`
+(`TermTab.ethermSettings`, kept when the tab moves, tiles or is restored after an update):
+
+- Etherm opens Settings in the pane from the first frame, with Sample on and no cover, like
+  `etherm --settings`. Keyboard, mouse, the Cover preview and saving work as in any pane.
+- Closing Settings (Esc, its ×, Ctrl ,) hides the pane and sends `exit {code: 0}`: Ethereon
+  closes the tab as when a shell ends. Closing the tab sends `close`, which also saves any change
+  still waiting to be written.
+- The shell under it never shows. Its `cwd` does not rename the tab.
+- `etherm --settings` still opens the standalone window for anyone who runs Etherm by itself.
 
 - Panes work in plain tabs, tiles (TilePane, `bare`) and workspaces. The tab strip, Ctrl T, rename,
   folder-name titles from `cwd`, tab switching (hidden with `visible`) and moving panes inside a
@@ -187,8 +296,9 @@ opens a separate Etherm window any more: the tray item, the Open button, "Keep E
 - **Focus:**
   - Etherm's `focus` event makes that pane the active tile/member/tab and closes open menus and
     New tab.
-  - Ethereon sends `focus` only while its window is the active one, on activation, tab change or
-    focus handed back from the UI. It never sends `focus` to steal focus from another app.
+  - Ethereon sends `focus` only while its window is the active one, on tab change or focus handed
+    back from the UI; on activation with the keyboard the pane that had focus gets it back. It never
+    sends `focus` to steal focus from another app (see "Focus and keys").
   - The webview's window `focus` event sends `blur`.
 - **Keys:** `keys` lists the shortcuts that keep working inside a pane, in Settings' own format:
   - New tab, New local, New Etherm tab, Close tab anywhere, Next / Previous tab, Lock and
@@ -237,9 +347,10 @@ opens a separate Etherm window any more: the tray item, the Open button, "Keep E
   - closing a window with panes (the orphans' shells end), `exit 3` closing the tab.
 
 **Gaps.**
-- The `focus` op and Windows restoring focus were not verified on screen: the test window is never
-  active, so Ethereon never sends `focus`. Click-to-focus was verified (posted click → `focus` event
-  → the pane becomes active).
+- The `focus` op was not verified on screen at first: the test window is never active, so Ethereon
+  never sends `focus`. It was later verified on a hidden desktop, where the test window is active
+  (see "Focus and keys"). Click-to-focus was verified (posted click → `focus` event → the pane
+  becomes active).
 - With Ethereon's output highlighting on, a following pane uses Etherm's own rules (`highlight.rs`),
   not `lib/highlight.ts`: both color errors, IPs and device prompts, but Etherm also colors
   PowerShell and bash prompts. Fonts chosen in Settings that are not embedded in Etherm (Fira Code,

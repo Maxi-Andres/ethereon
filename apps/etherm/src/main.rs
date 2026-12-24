@@ -22,8 +22,11 @@
 mod bell;
 mod chrome;
 mod config;
+mod detach;
+mod dragdrop;
 mod embed;
 mod emu;
+mod events;
 mod glyphs;
 mod highlight;
 mod hints;
@@ -32,6 +35,7 @@ mod input;
 mod keys;
 mod links;
 mod marks;
+mod online;
 mod os;
 mod overlay;
 mod palette;
@@ -45,7 +49,7 @@ mod settings;
 mod shell;
 mod sixel;
 mod spare;
-mod splash;
+mod cover;
 mod sysinfo;
 mod tabdrag;
 mod trace;
@@ -78,6 +82,8 @@ use session::{Session, Target};
 use ui::Quad;
 use view::ViewState;
 
+/// Como empieza el aviso de un enlace que no se abre.
+const LINK_NOTICE: &str = "Link not opened";
 /// Salida nueva de una pestaña (wparam = su id).
 const WM_WAKE: u32 = WM_APP + 1;
 /// Termino la shell de una pestaña (wparam = codigo, lparam = id).
@@ -95,6 +101,8 @@ const WM_TAKE_HOTKEY: u32 = WM_APP + 7;
 const WM_GPU_READY: u32 = WM_APP + 8;
 /// Settings: termino algo de otro hilo (la lista de fuentes).
 const WM_SETTINGS_WAKE: u32 = WM_APP + 9;
+/// El hilo que leia el overlay de un diseño termino (cover/overlay.rs): ponerlo ya, sin esperar al tick.
+const WM_OVERLAY: u32 = WM_APP + 10;
 /// Solo con ETHERM_TEST=1: las pruebas abren settings y la paleta y mandan teclas con sus
 /// modificadores (los atajos con Ctrl no se pueden probar con mensajes: miran GetKeyState).
 /// wparam: 1 settings (lparam = seccion + 1, 0 = la primera), 2 paleta, 3 tecla (lparam = vk |
@@ -108,7 +116,7 @@ const TIMER_BLINK: usize = 1;
 const TIMER_TICK: usize = 2;
 /// Fin del destello de la campana (bell.rs).
 const TIMER_FLASH: usize = 3;
-/// El repuesto oculto pone al dia el reloj del splash y del prompt cada minuto.
+/// El repuesto oculto pone al dia el reloj del cover y del prompt cada minuto.
 const TIMER_SPARE: usize = 4;
 /// El repuesto vuelve a probar de registrar el atajo global (lo tenia otro).
 const TIMER_HOTKEY: usize = 5;
@@ -118,6 +126,14 @@ const TIMER_SAVE: usize = 6;
 const TIMER_ANIM: usize = 7;
 /// La muestra de settings pide el prompt a oh-my-posh (150 ms despues del ultimo cambio).
 const TIMER_PREVIEW: usize = 8;
+/// Un panel de embed que espera su overlay y su cover para mostrarse (`App::embed_reveal`).
+const TIMER_REVEAL: usize = 9;
+/// Un panel de embed toma el foco despues de que se solto algo en el (dragdrop.rs).
+const TIMER_DROP_FOCUS: usize = 40;
+/// Registrar la ventana para soltar archivos, despues de crearla (dragdrop.rs): fuera del arranque.
+const WM_DROP_REGISTER: u32 = WM_APP + 40;
+/// Un arrastre salio de la ventana mientras la app estaba ocupada: sacar el borde (dragdrop.rs).
+const WM_DRAG_END: u32 = WM_APP + 41;
 /// Lo maximo que se espera a que ConPTY termine un cuadro suyo antes de dibujar (ver
 /// `request_frame`); sus cuadros tardan hasta ~3.5 ms en llegar enteros aca.
 const PAINT_WAIT: Duration = Duration::from_millis(6);
@@ -153,8 +169,31 @@ fn set_app(hwnd: HWND, app: Option<std::rc::Rc<RefCell<App>>>) {
 /// por defecto).
 fn with_app_for<R>(hwnd: HWND, f: impl FnOnce(&mut App) -> R) -> Option<R> {
     let app = app_of(hwnd)?;
-    let mut g = app.try_borrow_mut().ok()?;
-    Some(f(&mut g))
+    let r = f(&mut *app.try_borrow_mut().ok()?);
+    for (h, msg, wp, lp) in LATE.with(|l| std::mem::take(&mut *l.borrow_mut())) {
+        unsafe {
+            let _ = PostMessageW(Some(HWND(h as *mut _)), msg, WPARAM(wp), LPARAM(lp));
+        }
+    }
+    Some(r)
+}
+
+thread_local! {
+    /// Avisos que no se pueden perder y llegaron con la app ocupada (ver `later`).
+    static LATE: RefCell<Vec<(isize, u32, usize, isize)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Un aviso para una app ocupada: un dialogo de Windows (elegir un archivo, una pregunta) atiende los
+/// mensajes mientras esta abierto. Vuelve a la cola cuando alguna se desocupa: sin esto la salida de la
+/// shell quedaba sin dibujar, o la pestaña abierta con la shell ya cerrada.
+fn later(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) {
+    LATE.with(|l| {
+        let mut l = l.borrow_mut();
+        let m = (hwnd.0 as isize, msg, wp.0, lp.0);
+        if !l.contains(&m) {
+            l.push(m);
+        }
+    });
 }
 
 #[derive(Default)]
@@ -218,7 +257,7 @@ struct App {
     /// monitor (lo que llega entre medio se junta en el proximo cuadro); una tecla sola se
     /// dibuja enseguida porque el cuadro anterior ya quedo lejos.
     frame_timer: HANDLE,
-    /// Es el repuesto oculto (spare.rs): el minuto que muestran su splash y su prompt.
+    /// Es el repuesto oculto (spare.rs): el minuto que muestran su cover y su prompt.
     spare: Option<u64>,
     /// El atajo global configurado (solo en el repuesto y en la ventana que fue repuesto), si esta
     /// ventana lo tiene registrado y cuantas veces se probo sin poder.
@@ -230,10 +269,17 @@ struct App {
     frame_pending: bool,
     /// El timer de cuadros espera el proximo cuadro de una imagen viva (la salida nueva lo adelanta).
     live_armed: bool,
-    /// El proximo cuadro es solo del overlay (splash/overlay.rs): la terminal no se arma de nuevo.
+    /// El proximo cuadro es solo del overlay (cover/overlay.rs): la terminal no se arma de nuevo.
     over_only: bool,
+    /// Una ventana de otro programa en pantalla completa la tapa entera (`os::covered`,
+    /// mirado cada 250 ms): el overlay y las imagenes vivas no dibujan cuadros que nadie ve.
+    covered: bool,
     /// Cuando le toca cambiar a la imagen viva que se vio en el ultimo cuadro.
     live_at: Option<Instant>,
+    /// La placa de video se perdio: el proximo cuadro la rehace (`recover_gpu`).
+    gpu_lost: bool,
+    /// Cuando se rehizo la ultima vez.
+    gpu_back: Option<Instant>,
     /// El aviso que se muestra es de un overlay que no anda.
     over_notice: bool,
     /// Las constantes del ultimo cuadro: con `cells` y `quads` alcanzan para volver a presentarlo
@@ -266,6 +312,8 @@ struct App {
     /// `etherm --settings`: la ventana es solo para configurar (Ethereon, Settings → Etherm);
     /// cerrar settings la cierra.
     settings_only: bool,
+    /// Algo arrastrado encima de la ventana (dragdrop.rs): el borde y la barra de lo que pasaria.
+    drag: Option<dragdrop::Drag>,
 }
 
 /// Duracion de un refresco del monitor de la ventana, segun su modo de video; 60 Hz si no se puede
@@ -354,9 +402,13 @@ impl App {
         }
     }
 
-    /// Una imagen viva (splash/live.rs) se vio en este cuadro, o hay un overlay: el proximo cuadro
+    /// Una imagen viva (cover/live.rs) se vio en este cuadro, o hay un overlay: el proximo cuadro
     /// cuando le toque cambiar al primero. Solo con la ventana visible (el repuesto oculto no anima).
     fn arm_live(&mut self) {
+        // Tapada: sigue cuando se destape (TIMER_TICK).
+        if self.covered {
+            return;
+        }
         self.renderer.over.focused = self.focused;
         let live = self.live_at.map(|t| t.saturating_duration_since(Instant::now()));
         let over = self.renderer.over.due();
@@ -377,6 +429,11 @@ impl App {
     /// El timer de cuadros.
     pub(crate) fn on_frame(&mut self) {
         if !self.frame_pending {
+            return;
+        }
+        if self.live_armed && self.covered {
+            self.frame_pending = false;
+            self.live_armed = false;
             return;
         }
         if self.live_armed && self.over_only {
@@ -402,19 +459,42 @@ impl App {
     }
 
     /// Que el overlay sea el que pide la config, con los archivos como estan ahora.
-    fn sync_overlay(&mut self) {
+    pub(crate) fn sync_overlay(&mut self) {
         // Por software (WARP, los primeros cuadros o una PC sin placa) no: cada cuadro es caro.
-        if self.renderer.warp || self.embed.as_ref().is_some_and(|e| e.orphan || !e.visible) {
+        // Un panel oculto solo el primero (recien abierto, se muestra en unos cuadros: que ya lo
+        // tenga) y lo que ya se estaba leyendo; los cambios de despues, cuando se vea.
+        let hidden = self.embed.as_ref().is_some_and(|e| !e.visible);
+        self.renderer.over.art = cover::overlay::with_cover(&self.cfg);
+        if self.renderer.warp || self.embed.as_ref().is_some_and(|e| e.orphan) || (hidden && self.renderer.over.settled()) {
             return;
         }
+        // Lo que se dibujo con la ventana oculta nadie lo vio: el overlay que llegue no aparece de a poco.
+        if !unsafe { IsWindowVisible(self.hwnd) }.as_bool() {
+            self.renderer.over.unseen();
+        }
         let dev = self.renderer.device.clone();
-        let r = match splash::overlay::chosen(&self.cfg) {
-            Ok(dir) => self.renderer.over.sync(&dev, dir, &self.style.palette),
-            Err(e) => {
-                let off = self.renderer.over.sync(&dev, None, &self.style.palette);
-                (off.is_some() || !self.over_notice).then_some(Err(e))
-            }
+        let h = self.hwnd.0 as isize;
+        let wake = move || unsafe {
+            let _ = PostMessageW(Some(HWND(h as *mut _)), WM_OVERLAY, WPARAM(0), LPARAM(0));
         };
+        // El del diseño del cover y el vivo (`[live] overlay`), cada uno con lo suyo. Lo que se
+        // dice es lo del primero que tenga algo que decir (un error gana).
+        use cover::overlay::Which;
+        let mut r = None;
+        for (w, pick) in [(Which::Cover, cover::overlay::chosen(&self.cfg)), (Which::Live, cover::overlay::live(&self.cfg))] {
+            let wake = wake.clone();
+            let this = match pick.and_then(cover::overlay::allowed) {
+                Ok(p) => self.renderer.over.sync(&dev, w, p, &self.style.palette, wake),
+                Err(e) => {
+                    let off = self.renderer.over.sync(&dev, w, None, &self.style.palette, wake);
+                    (off.is_some() || !self.over_notice).then_some(Err(e))
+                }
+            };
+            r = match (r, this) {
+                (Some(Err(e)), _) | (_, Some(Err(e))) => Some(Err(e)),
+                (a, b) => a.or(b),
+            };
+        }
         match r {
             None => return,
             Some(Err(e)) => {
@@ -428,6 +508,8 @@ impl App {
             Some(Ok(())) => {}
         }
         self.render();
+        // Un panel que esperaba esto para mostrarse (embed.rs).
+        self.embed_reveal();
     }
 
     fn render(&mut self) {
@@ -450,16 +532,24 @@ impl App {
             e.drawn = true;
             e.stale = false;
         }
+        if self.gpu_lost && !self.recover_gpu() {
+            // Todavia no se puede (el driver se esta instalando): otra vez en un rato.
+            self.live_at = Some(Instant::now() + Duration::from_secs(1));
+            self.arm_live();
+            return;
+        }
         let pal = self.style.palette.clone();
-        // "Sample" o la vista previa del splash de settings en vez de la pestaña.
+        // "Sample" o la vista previa del cover de settings en vez de la pestaña.
         let shown = self.sample_view();
-        let (history, offset) = if let (Some(_), Some((emu, v))) = (&shown, self.drawer.as_mut().and_then(|d| d.grid_shown())) {
+        // `shift`: cuanto se corrio el cover del diseño para quedar centrado (para su overlay);
+        // `placed`: donde quedo el cover (cover/place.rs, se calcula una vez por cambio de la grilla).
+        let (history, offset, shift, placed) = if let (Some(_), Some((emu, v))) = (&shown, self.drawer.as_mut().and_then(|d| d.grid_shown())) {
             view::build(emu, &mut self.renderer, v, &pal, &mut self.cells);
             if self.renderer.atlas_full {
                 self.renderer.clear_glyphs();
                 view::build(emu, &mut self.renderer, v, &pal, &mut self.cells);
             }
-            (0, 0)
+            (0, 0, emu.cover_shift, emu.cover_place())
         } else {
             let t = &mut self.tabs[self.active];
             let mut emu = t.emu.lock().unwrap();
@@ -472,8 +562,12 @@ impl App {
                 self.renderer.clear_glyphs();
                 view::build(&mut emu, &mut self.renderer, &mut t.v, &pal, &mut self.cells);
             }
+            // Algo arrastrado encima: lo que pasaria al soltarlo, arriba a la derecha.
+            if let Some((label, ok)) = self.drag.as_ref().filter(|_| self.drawer.is_none()).and_then(|d| d.bar()) {
+                overlay::drop_bar(&mut self.cells, emu.term.columns(), label, ok, &pal, &mut self.renderer);
+            }
             self.renderer.over.prompt(emu.at_prompt);
-            (emu.term.grid().history_size(), emu.term.grid().display_offset())
+            (emu.term.grid().history_size(), emu.term.grid().display_offset(), emu.cover_shift, emu.cover_place())
         };
         self.after_output();
         self.live_at = self.renderer.live_due.map(|d| Instant::now() + d);
@@ -520,6 +614,10 @@ impl App {
             // vea: `Emu::marks()` ya no recorre el historial en cada salida (paquete C).
             let show_bar = view::scrollbar(offset > 0 || self.tab().scrollbar_until.is_some_and(|t| t > now));
             self.mark_quads(show_bar, history);
+            // Algo arrastrado encima (dragdrop.rs): un borde con el color del tema.
+            if let Some(q) = self.drag_quad(g.panel(), &pal) {
+                self.quads.push(q);
+            }
             if show_bar && history > 0 {
                 let top0 = self.grid[1] as f32;
                 let h = (self.rows as u32 * m.cell_h) as f32;
@@ -542,30 +640,50 @@ impl App {
         }
 
         self.last_consts = Some(consts);
-        self.renderer.place_over(&consts, self.dpi as f32 / 96.0);
+        let mine = cover::overlay::with_cover(&self.cfg);
+        let shift = if mine { shift } else { 0 };
+        self.renderer.place_over(&consts, self.dpi as f32 / 96.0, shift);
+        self.renderer.place_cover(&consts, placed, mine);
         let drawn = self.renderer.draw(&self.cells, &consts, &self.quads);
         if drawn.is_ok() {
             trace::frame_presented();
         }
-        if let (Err(e), true) = (&drawn, self.embed.is_some()) {
-            // Panel de embed: el dispositivo es de todos los paneles (pendiente: rehacerlo).
+        if let Err(e) = drawn {
             eprintln!("render: {e}");
-        } else if let Err(e) = drawn {
-            // La GPU se reinicio (driver actualizado, escritorio remoto): renderer nuevo.
-            if let Ok(r) = Renderer::new(self.hwnd, &scaled(&self.style, self.zoom), self.dpi) {
-                self.renderer = r;
-                let mut rc = RECT::default();
-                unsafe {
-                    let _ = GetClientRect(self.hwnd, &mut rc);
-                }
-                let _ = self.renderer.resize((rc.right - rc.left) as u32, (rc.bottom - rc.top) as u32);
-            } else {
-                eprintln!("render: {e}");
+            // La GPU se reinicio (driver actualizado, escritorio remoto): todo nuevo, y el cuadro otra vez
+            // (las letras de este estaban en el atlas de antes).
+            if self.embed.is_none() || self.renderer.lost() {
+                self.gpu_lost = true;
+                // Si se acaba de rehacer y volvio a fallar, sin apuro: rehacerlo es caro.
+                let again = self.gpu_back.is_some_and(|t| t.elapsed() < Duration::from_secs(10));
+                self.live_at = Some(Instant::now() + Duration::from_millis(if again { 2000 } else { 20 }));
             }
         }
         self.arm_live();
         self.hud.frames += 1;
         self.hud.frame_time += t0.elapsed();
+    }
+
+    /// Renderer nuevo despues de perder la placa de video. `false`: todavia no hay con que.
+    fn recover_gpu(&mut self) -> bool {
+        let style = scaled(&self.style, self.zoom);
+        let r = if self.embed.is_some() {
+            embed::renew(&mut self.renderer, self.hwnd, &style, self.dpi, &self.cfg)
+        } else {
+            Renderer::prepare(&style, self.dpi, render::Kind::Gpu).and_then(|p| self.renderer.adopt(p, self.hwnd))
+        };
+        if let Err(e) = r {
+            eprintln!("render: {e}");
+            return false;
+        }
+        self.gpu_lost = false;
+        self.gpu_back = Some(Instant::now());
+        events::note("graphics device back: the window draws again");
+        // Los overlays van de nuevo, despues de este cuadro.
+        unsafe {
+            let _ = PostMessageW(Some(self.hwnd), WM_OVERLAY, WPARAM(0), LPARAM(0));
+        }
+        true
     }
 
     /// Titulo, campana y portapapeles que dejo el parser (de la pestaña activa).
@@ -611,16 +729,20 @@ impl App {
     }
 
     fn on_size(&mut self) {
+        if self.take_size() {
+            self.fit_grid();
+            self.render();
+        }
+    }
+
+    /// El renderer al tamaño que tiene la ventana ahora.
+    fn take_size(&mut self) -> bool {
         let mut rc = RECT::default();
         unsafe {
             let _ = GetClientRect(self.hwnd, &mut rc);
         }
         let (w, h) = ((rc.right - rc.left).max(1) as u32, (rc.bottom - rc.top).max(1) as u32);
-        if self.renderer.resize(w, h).is_err() {
-            return;
-        }
-        self.fit_grid();
-        self.render();
+        self.renderer.resize(w, h).is_ok()
     }
 
     /// Columnas y filas que entran en el panel; si cambian, las grillas y las ConPTY de todas las
@@ -642,8 +764,18 @@ impl App {
         }
         self.cols = cols;
         self.rows = rows;
-        for t in &mut self.tabs {
-            t.resize(cols, rows);
+        for (i, t) in self.tabs.iter().enumerate() {
+            t.emu.lock().unwrap().resize(cols, rows);
+            t.pty.resize(cols as u16, rows as u16);
+            // El cover, rehecho para este tamaño: el de la pestaña que se ve, antes de dibujarla si es
+            // rapido de armar; los de atras, cuando la ventana se queda quieta.
+            let Some(r) = emu::refit_cover(&t.emu, cols, rows) else { continue };
+            if i == self.active && r.quick() {
+                r.run();
+            } else {
+                let wait = if i == self.active { 0 } else { 200 };
+                r.later(Duration::from_millis(wait), t.waker(WM_WAKE));
+            }
         }
     }
 
@@ -663,6 +795,20 @@ impl App {
         self.stamp = if l.watch == self.watch { stamp } else { l.watch.stamp() };
         self.watch = l.watch.clone();
         let notice = l.message();
+        // Claves que esta version no conoce: las escribio un Etherm mas nuevo (este es un host de embed
+        // que siguio andando despues de una actualizacion) o es un error de tipeo. Lo de esas tablas
+        // queda de fabrica (en 0.13–0.15, `[cover]` apagaba el diseño): al registro, una vez por
+        // proceso cada lista distinta (todos los paneles de un host leen el mismo archivo).
+        let unknown: Vec<&str> = l.issues.iter().filter_map(|i| i.message.strip_prefix("unknown key ")).collect();
+        if !unknown.is_empty() {
+            static TOLD: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+            let what = format!("config: {} key(s) this version does not know: {}", unknown.len(), unknown.iter().take(5).copied().collect::<Vec<_>>().join(", "));
+            let mut told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
+            if *told != what {
+                events::note(&what);
+                *told = what;
+            }
+        }
         let old = std::mem::replace(&mut self.cfg, l.cfg);
         self.apply(&old, l.style);
         // Con `[prompt] engine = "file"` lo que cambio puede ser ese archivo: si el prompt que sale
@@ -924,7 +1070,6 @@ impl App {
         // Paquete D: con Enter la shell deja de esperar un comando (shell::reapply).
         if bytes.contains(&b'\r') {
             emu.at_prompt = false;
-            emu.used = true;
         }
         if emu.term.grid().display_offset() != 0 {
             emu.term.scroll_display(Scroll::Bottom);
@@ -988,19 +1133,18 @@ impl App {
         let v = self.view_state(&shell);
         self.next_id += 1;
         let look = self.style_for(&shell.profile);
-        // `[splash] tabs = "all"`: tambien en las pestañas nuevas.
+        // `[cover] tabs = "all"`: tambien en las pestañas nuevas.
         let tab_cfg = self.tab_cfg(&shell.profile).into_owned();
-        let all = tab_cfg.splash.tabs == config::sections::splash::Tabs::All;
-        let splash_dir = cwd.clone().or_else(|| start_dir(&tab_cfg, &shell, None));
-        let pre: Option<pty::Pre> = all.then(|| {
-            let sp = splash::start(&tab_cfg, &look, &shell, splash_dir.as_deref(), self.cols as u16, self.rows as u16);
-            Box::new(move || sp.wait()) as pty::Pre
-        });
-        let redo = all.then(|| splash::redo(&tab_cfg, &look, &shell, splash_dir.as_deref())).flatten().map(std::sync::Arc::new);
+        let recipe = if tab_cfg.cover.tabs == config::sections::cover::Tabs::All {
+            cover::fetch::recipe(&tab_cfg, &look, &shell, cwd.as_deref().or(start_dir(&tab_cfg, &shell, None).as_deref()))
+        } else {
+            None
+        };
+        let pre = recipe.as_ref().map(|r| pty::Pre::new(r, r.start(self.cols as u16, self.rows as u16)));
         let pal = look.palette;
         match Session::spawn(self.next_id, shell, cwd.as_deref(), self.cols, self.rows, pal, v, Target::new(self.hwnd), WM_WAKE, WM_EXIT, pre) {
-            Ok(mut t) => {
-                t.splash = redo;
+            Ok(t) => {
+                t.emu.lock().unwrap().set_cover_recipe(recipe);
                 let m = self.metrics();
                 *t.shared.size.lock().unwrap() = alacritty_terminal::event::WindowSize { num_lines: self.rows as u16, num_cols: self.cols as u16, cell_width: m.cell_w as u16, cell_height: m.cell_h as u16 };
                 let at = (self.active + 1).min(self.tabs.len());
@@ -1165,8 +1309,8 @@ impl App {
             return Some(!chary && self.palette_key(vk, m));
         }
         let d = self.drawer.as_ref().filter(|d| d.focused)?;
-        // Los atajos de settings y de la paleta valen igual (Ctrl+, cierra).
-        if let Some(a @ (keys::Action::Settings | keys::Action::Palette)) = self.keymap.find(vk, m, true).cloned() {
+        // Los atajos de settings y de la paleta valen igual (Ctrl+, y Ctrl+Shift+S cierran).
+        if let Some(a @ (keys::Action::Settings | keys::Action::SettingsLive | keys::Action::Palette)) = self.keymap.find(vk, m, true).cloned() {
             if d.record.is_none() {
                 return Some(self.run_action(&a));
             }
@@ -1379,7 +1523,7 @@ impl App {
                 self.mouse.down = true;
                 if mods().ctrl {
                     if let Some(l) = self.tab().v.link.clone() {
-                        links::open(&l);
+                        self.link_opened(links::open(&l));
                         self.mouse.down = false;
                         return;
                     }
@@ -1451,6 +1595,17 @@ impl App {
         let link = links::link_at(&self.tab().emu.lock().unwrap().term, col, row);
         if link != self.tab().v.link {
             self.tab_mut().v.link = link;
+            if self.notice.as_deref().is_some_and(|n| n.starts_with(LINK_NOTICE)) {
+                self.set_notice(None);
+            }
+            self.render();
+        }
+    }
+
+    /// Si un enlace no se abrio, dice por que (hasta que el mouse sale del enlace).
+    fn link_opened(&mut self, r: Result<(), String>) {
+        if let Err(why) = r {
+            self.set_notice(Some(format!("{LINK_NOTICE}: {why}")));
             self.render();
         }
     }
@@ -1507,6 +1662,7 @@ impl App {
 
     fn on_timer(&mut self, id: usize) {
         match id {
+            TIMER_REVEAL => self.embed_reveal(),
             TIMER_SPARE => {
                 if self.spare.is_some_and(|m| m != spare_minute()) {
                     self.refresh_spare();
@@ -1524,20 +1680,26 @@ impl App {
             }
             TIMER_TICK => {
                 self.sync_focus();
+                self.sync_covered();
+                self.sync_online();
                 // Si avisaron durante un movimiento o cambio de tamaño (WM_GPU_READY lo deja).
                 self.try_gpu();
                 // Un panel no recibe WM_DPICHANGED: se mira aca (y con cada `bounds`).
                 self.embed_dpi();
                 let mut dirty = self.tab().emu.lock().unwrap().tick();
-                // Las pestañas siguen la carpeta de su shell; el splash, el tamaño de la ventana.
+                // Las pestañas siguen la carpeta de su shell.
                 for t in &mut self.tabs {
                     dirty |= t.update_label();
-                    t.relayout();
                 }
                 if dirty {
                     self.render();
                 }
                 self.sync_overlay();
+                // Un overlay que se quedo sin su proximo cuadro (cuando tocaba armarlo la ventana no
+                // se veia: Ethereon minimizado o en la bandeja) sigue andando.
+                if !self.frame_pending {
+                    self.arm_live();
+                }
                 // etherm.toml y lo que nombra (athanor, un esquema): ~15 µs por archivo.
                 let st = self.watch.stamp();
                 if st != self.stamp {
@@ -1594,6 +1756,8 @@ impl App {
         let _ = self.renderer.set_font(&scaled(&self.style, self.zoom), self.dpi);
         self.render();
         trace::mark("gpu-switched");
+        // El overlay va solo con la placa de video: ya, sin esperar al tick (lo preparo `prewarm`).
+        self.sync_overlay();
     }
 
     fn toggle_hud(&mut self) {
@@ -1731,7 +1895,7 @@ impl App {
         self.render();
     }
 
-    /// El repuesto se muestra: con el splash al dia (el reloj y la carta), le pide a la shell que
+    /// El repuesto se muestra: con el cover al dia (el reloj y la carta), le pide a la shell que
     /// vuelva a dibujar el prompt (su hora) si cambio el minuto y lanza el repuesto siguiente.
     fn go(&mut self, test: bool, trace: Option<&std::ffi::OsStr>, mark: &str) {
         if let Some(path) = trace {
@@ -1831,30 +1995,35 @@ impl App {
         }
     }
 
-    /// Pone al dia el splash (reloj, barras, carta) y el prompt del repuesto.
+    /// Pone al dia el cover (reloj, barras, carta) y el prompt del repuesto.
     fn refresh_spare(&mut self) {
         if self.spare.is_some() {
             self.spare = Some(spare_minute());
         }
         let t = self.tab();
-        if !splash::is_powershell(&t.shell.name) || t.exited.is_some() {
+        if !cover::is_powershell(&t.shell.name) || t.exited.is_some() {
             return;
         }
         // PSReadLine vuelve a dibujar el prompt con esta tecla (Ctrl+Alt+Shift+F12, ver el
         // bloque etherm-perf del perfil); sin ese bloque la tecla no hace nada.
         t.pty.write(b"\x1b[24;8~");
         let (emu, id, shell, cwd) = (t.emu.clone(), t.id, t.shell.clone(), start_dir(&self.cfg, &t.shell, None));
-        let (cols, rows) = (self.style.cols, self.style.rows);
+        // Para la grilla como esta (la del cover que ya esta en pantalla), no la de la config.
+        let (cols, rows) = (self.cols.min(u16::MAX as usize) as u16, self.rows.min(u16::MAX as usize) as u16);
         let hwnd = self.hwnd.0 as isize;
         let cfg = self.tab_cfg(&shell.profile).into_owned();
         let look = self.style_for(&shell.profile);
         std::thread::spawn(move || {
-            if let Some(bytes) = splash::start(&cfg, &look, &shell, cwd.as_deref(), cols, rows).wait() {
-                // En el mismo lugar, sin mover el cursor de la shell.
-                let mut wrapped = b"\x1b7".to_vec();
-                wrapped.extend_from_slice(&bytes);
-                wrapped.extend_from_slice(b"\x1b8");
-                emu.lock().unwrap().feed(&wrapped);
+            if let Some(bytes) = cover::start(&cfg, &look, &shell, cwd.as_deref(), cols, rows).wait() {
+                // En el mismo lugar, sin mover el cursor de la shell. Las filas que vuelve a escribir
+                // pierden su numero de fila del cover (`Emu::resize`): se lo vuelve a poner.
+                let mut e = emu.lock().unwrap();
+                e.feed(b"\x1b7");
+                e.feed(&bytes);
+                e.mark_cover();
+                e.feed(b"\x1b8");
+                e.keep_cover(bytes, cols as usize, rows as usize);
+                drop(e);
                 unsafe {
                     let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_WAKE, WPARAM(id), LPARAM(0));
                 }
@@ -1898,9 +2067,16 @@ impl App {
 
     fn on_focus(&mut self, focused: bool) {
         self.focused = focused;
+        // Con el foco esta adelante: el overlay sigue ya, sin esperar a TIMER_TICK (el render de
+        // abajo lo vuelve a armar).
+        if focused {
+            self.covered = false;
+        }
         if let Some(e) = self.embed.as_mut() {
-            // Lo pidio Ethereon (`focus`): no hace falta avisarle.
-            if focused && !std::mem::take(&mut e.quiet_focus) {
+            // Lo pidio Ethereon (`focus`): no hace falta avisarle. Al perderlo, lo que quedo
+            // anotado se descarta (un WM_SETFOCUS que no se llego a atender).
+            let quiet = embed::quiet_focus(self.hwnd);
+            if focused && !quiet {
                 embed::emit(embed::Ev::Focus { id: e.id });
             }
         }
@@ -1923,6 +2099,29 @@ impl App {
         self.render();
     }
 
+    /// Los covers online: la config y si aca corre algo (online/link.rs). El repuesto oculto y un panel sin
+    /// ventana no cuentan: ahi no hay nadie.
+    fn sync_online(&mut self) {
+        if self.spare.is_some() || self.embed.as_ref().is_some_and(|e| e.orphan) {
+            return;
+        }
+        online::link::sync(&self.cfg.online, self.renderer.over.busy());
+        self.online_status();
+    }
+
+    /// Si la tapa entera otra ventana (un juego en pantalla completa): el overlay para y, al
+    /// destaparse, sigue desde donde va su reloj.
+    fn sync_covered(&mut self) {
+        self.renderer.over.resting = os::resting();
+        let covered = self.embed.as_ref().is_none_or(|e| !e.orphan) && os::covered(self.hwnd);
+        if covered != self.covered {
+            self.covered = covered;
+            if !covered {
+                self.arm_live();
+            }
+        }
+    }
+
     /// Si lo que cree tener no es lo que tiene: un WM_SETFOCUS que llego con la app ocupada se
     /// pierde, y el `blur` de Ethereon puede llegar despues de que el foco volvio al panel. Sin
     /// esto el cursor quedaba hueco mientras se escribia, hasta cambiar de pestaña.
@@ -1941,6 +2140,9 @@ impl App {
         unsafe {
             let _ = SetWindowPos(self.hwnd, None, suggested.left, suggested.top, suggested.right - suggested.left, suggested.bottom - suggested.top, SWP_NOZORDER | SWP_NOACTIVATE);
         }
+        // Primero el tamaño y despues la fuente: al reves la grilla se acomoda dos veces (la fuente nueva
+        // en el tamaño viejo), y con cada una la shell y lo que corre adentro vuelven a dibujar todo.
+        self.take_size();
         self.set_font();
         self.on_size();
     }
@@ -2127,12 +2329,44 @@ unsafe fn hit_test(hwnd: HWND, sx: i32, sy: i32) -> u32 {
 }
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_DESTROY {
+        dragdrop::revoke(hwnd);
+    }
     let handled = match msg {
+        // Soltar archivos (dragdrop.rs): se registra con la ventana ya creada y se saca antes de
+        // destruirla. Sus avisos no pasan por la app: llaman ellos a `with_app_for`.
+        WM_CREATE => {
+            unsafe {
+                let _ = PostMessageW(Some(hwnd), WM_DROP_REGISTER, WPARAM(0), LPARAM(0));
+            }
+            None
+        }
+        WM_DROP_REGISTER => {
+            dragdrop::register(hwnd);
+            Some(())
+        }
+        WM_DRAG_END => with_app_for(hwnd, |a| a.drag_leave()),
+        WM_TIMER if wp.0 == TIMER_DROP_FOCUS => {
+            dragdrop::focus_after_drop(hwnd);
+            Some(())
+        }
+        WM_TEST if test_mode() && wp.0 == 8 => {
+            dragdrop::test(hwnd, lp.0);
+            Some(())
+        }
+        WM_WAKE | WM_EXIT | WM_OVERLAY | WM_SETTINGS_WAKE | WM_GPU_READY | WM_RESIZE_LATER | WM_SPARE if app_of(hwnd).is_some_and(|a| a.try_borrow_mut().is_err()) => {
+            later(hwnd, msg, wp, lp);
+            Some(())
+        }
         WM_WAKE => with_app_for(hwnd, |a| a.on_wake(wp.0)),
         WM_ENTERSIZEMOVE => with_app_for(hwnd, |a| a.in_modal = true),
         WM_EXITSIZEMOVE => with_app_for(hwnd, |a| {
             a.in_modal = false;
             a.interval = refresh_interval(hwnd);
+            // La de `--settings` abre la proxima vez como quedo.
+            if a.settings_only {
+                settings::winplace::remember(hwnd);
+            }
         }),
         WM_EXIT => with_app_for(hwnd, |a| a.on_exit(lp.0 as usize, wp.0 as u32)),
         WM_RESIZE_LATER => with_app_for(hwnd, |a| a.on_size()),
@@ -2140,12 +2374,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         WM_HOTKEY if wp.0 == hotkey::ID as usize => with_app_for(hwnd, |a| a.on_hotkey()),
         WM_GIVE_HOTKEY => with_app_for(hwnd, |a| a.give_hotkey(HWND(wp.0 as *mut _))),
         WM_GPU_READY => with_app_for(hwnd, |a| a.try_gpu()),
+        WM_OVERLAY => with_app_for(hwnd, |a| a.sync_overlay()),
         WM_TAKE_HOTKEY => with_app_for(hwnd, |a| a.take_hotkey()),
         WM_SETTINGS_WAKE => with_app_for(hwnd, |a| {
             a.palette_fonts();
             a.settings_fonts();
             a.prompt_arrived();
-            a.splash_arrived();
+            a.cover_arrived();
             a.render();
         }),
         WM_TEST if test_mode() => with_app_for(hwnd, |a| a.on_test(wp.0, lp.0)),
@@ -2212,6 +2447,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         }
         WM_NCMOUSELEAVE | WM_MOUSELEAVE_ => with_app_for(hwnd, |a| {
             a.chrome.pressed = None;
+            if msg == WM_MOUSELEAVE_ {
+                // Para el overlay el mouse ya no esta: si no, un diseño seguia mirando el ultimo lugar.
+                a.renderer.over.mouse_left();
+            }
             a.set_hover(None);
         }),
         WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if wp.0 as u32 == HTMAXBUTTON => with_app_for(hwnd, |a| a.chrome.pressed = Some(Hit::Max)),
@@ -2307,15 +2546,20 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         WM_GETMINMAXINFO => {
             let info = unsafe { &mut *(lp.0 as *mut MINMAXINFO) };
             info.ptMinTrackSize = POINT { x: 360, y: 180 };
+            // La de `--settings`: que entre el cajon entero.
+            if SETTINGS_ONLY.load(Ordering::Relaxed) {
+                let s = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32 / 96.0;
+                info.ptMinTrackSize = POINT { x: (settings::winplace::MIN_W * s).round() as i32, y: (settings::winplace::MIN_H * s).round() as i32 };
+            }
             Some(())
         }
         WM_CLOSE => {
             trace::mark("close");
+            if SETTINGS_ONLY.load(Ordering::Relaxed) {
+                settings::winplace::remember(hwnd);
+            }
             with_app_for(hwnd, |a| {
-                // Lo que settings no guardo todavia.
-                if a.edits.as_ref().is_some_and(|e| e.save_due.is_some()) {
-                    a.save_now();
-                }
+                a.save_pending();
                 for t in &a.tabs {
                     t.pty.close();
                 }
@@ -2335,7 +2579,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             Some(())
         }
         // Un panel de embed: la ventana de Ethereon cambio de monitor.
-        WM_DPICHANGED_AFTERPARENT_ => with_app_for(hwnd, |a| a.embed_dpi()),
+        // El `bounds` con el tamaño nuevo esta por llegar: la escala se toma con el, y la grilla se acomoda
+        // una vez sola. Si no llega, la toma TIMER_TICK (250 ms).
+        WM_DPICHANGED_AFTERPARENT_ => Some(()),
         _ => None,
     };
     if handled.is_some() {
@@ -2346,7 +2592,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
 }
 
 /// ETHERM_TEST=1: ventana de prueba, nunca toma el foco (ver `run`).
-/// Minutos desde 1970 (lo que cambia el reloj del splash y del prompt).
+/// Minutos desde 1970 (lo que cambia el reloj del cover y del prompt).
 fn spare_minute() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() / 60).unwrap_or(0)
 }
@@ -2375,6 +2621,9 @@ fn ask_hotkey(me: HWND) {
         }
     }
 }
+
+/// La ventana es la de `etherm --settings` (para lo que se mira antes de que exista `App`).
+static SETTINGS_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// 0 = segun ETHERM_TEST, 1 = no, 2 = si (lo fija el pedido al repuesto).
 static TEST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
@@ -2473,6 +2722,12 @@ fn run() -> Result<(), String> {
     }
     // etherm [shell] [--cwd carpeta]
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // --online: el proceso que tiene la conexion con los demas (online/host.rs), sin ventana. Antes que
+    // todo lo demas: no abre shells ni la placa de video.
+    if args.first().is_some_and(|a| a == "--online") {
+        online::run();
+        return Ok(());
+    }
     // --embed <hwnd>: paneles adentro de Ethereon, manejados por stdin / stdout (embed.rs).
     if let Some(i) = args.iter().position(|a| a == "--embed") {
         let parent = args.get(i + 1).and_then(|h| h.parse::<u64>().ok()).ok_or("--embed needs the parent window (a number).")?;
@@ -2527,17 +2782,23 @@ fn run() -> Result<(), String> {
             let at = if e.line > 0 { format!(":{}:{}", e.line, e.col) } else { String::new() };
             return Err(format!("{path}{at}: {}", e.message));
         }
-        let current = loaded(&mut loading).cfg;
+        let l = loaded(&mut loading);
+        // Con errores no se sabe que tiene, y quedarian opciones de antes sin reemplazar.
+        if let Some(e) = l.issues.iter().find(|i| i.error && i.file == config::file::FILE) {
+            return Err(format!("Nothing imported, fix this first: {e}"));
+        }
         let dir = config::config_dir().ok_or("No configuration folder (USERPROFILE is not set).")?;
-        config::file::save_changes(&dir.join(config::file::FILE), &current, &cfg)?;
-        config::json::refresh(&dir, &cfg);
+        config::file::save_changes(&dir.join(config::file::FILE), &l.cfg, &cfg)?;
+        if dir.join(config::json::FILE).is_file() {
+            config::json::write(&dir, &cfg)?;
+        }
         return Ok(());
     }
-    // --check-design <nombre|carpeta>: prueba un diseño de splash y overlay (splash/check.rs). El
+    // --check-design <nombre|carpeta>: prueba un diseño de cover y overlay (cover/check.rs). El
     // resultado es el codigo de salida: sin cuadros de dialogo.
     if let Some(i) = args.iter().position(|a| a == "--check-design") {
         let l = loaded(&mut loading);
-        let (text, ok) = splash::check::run(&args[i + 1..], &l.cfg, &l.style);
+        let (text, ok) = cover::check::run(&args[i + 1..], &l.cfg, &l.style);
         os::print(&text);
         std::process::exit(if ok { 0 } else { 1 });
     }
@@ -2596,19 +2857,16 @@ fn run() -> Result<(), String> {
     // El arranque en paralelo (docs/etherm-perf.md): lo mas lento es la shell (PowerShell tarda
     // en tener prompt) y despues Direct3D, asi que van primero y en otros hilos; la ventana se
     // crea mientras tanto y el primer cuadro sale apenas esta el renderer.
-    // 1. Splash de athanor en otro hilo (ver splash.rs); la shell lo espera para abrir debajo.
+    // 1. Cover de athanor en otro hilo (ver cover.rs); la shell lo espera para abrir debajo.
     let cwd = start_dir(&loaded.cfg, &shell, cwd);
-    let splash_on = loaded.cfg.startup.splash != config::sections::window::Splash::Off && !settings_only;
-    let splash = splash_on.then(|| splash::start(own.as_ref().unwrap_or(&loaded.cfg), &style, &shell, cwd.as_deref(), style.cols, style.rows));
-    let redo = splash_on.then(|| splash::redo(own.as_ref().unwrap_or(&loaded.cfg), &style, &shell, cwd.as_deref())).flatten().map(std::sync::Arc::new);
+    let cover_on = loaded.cfg.startup.cover != config::sections::window::Cover::Off && !settings_only;
+    // La receta queda en la pestaña: un clear vuelve a dibujar el cover (`[cover] keep_on_clear`).
+    let recipe = if cover_on { cover::fetch::recipe(own.as_ref().unwrap_or(&loaded.cfg), &style, &shell, cwd.as_deref()) } else { None };
+    let pre = recipe.as_ref().map(|r| pty::Pre::new(r, r.start(style.cols, style.rows)));
     // 2. La shell de la primera pestaña: avisa a la ventana cuando exista (Target).
     let target = Target::later();
     let notice = loaded.message();
     let v = ViewState { focused: true, cursor_on: true, link: None, search: None, highlighter: None, hud: None, message: None, notice: notice.clone(), hints: None };
-    let pre: Option<pty::Pre> = match splash {
-        Some(sp) => Some(Box::new(move || sp.wait())),
-        None => None,
-    };
     // Un perfil con su esquema o su fuente arranca con ellos.
     let (style, first_pal) = if let Some(c) = &own {
         let l = config::resolve_with(&config::presets::Env::from_env(), c.clone());
@@ -2617,13 +2875,16 @@ fn run() -> Result<(), String> {
     } else {
         (style, loaded.style.palette.clone())
     };
+    // El overlay del diseño, para empezar a prepararlo apenas este la placa de video (`prewarm`):
+    // la misma carpeta y los mismos colores que va a pedir `sync_overlay`.
+    let early = (if settings_only { Vec::new() } else { cover::overlay::wanted(&loaded.cfg) }, style.palette.clone());
     // `[startup] load_time`: la primera pestaña cuenta desde que arranco el proceso.
     let mut first_shell = shell.clone();
     if own.as_ref().unwrap_or(&loaded.cfg).startup.load_time {
         pty::timed(&mut first_shell, pty::process_start());
     }
     let mut first = Session::spawn(0, first_shell, cwd.as_deref(), cols, rows, first_pal, v, target.clone(), WM_WAKE, WM_EXIT, pre)?;
-    first.splash = redo;
+    first.emu.lock().unwrap().set_cover_recipe(recipe);
     trace::mark("shell-started");
     // 3. Direct3D, DirectWrite y los atlas, con la escala del monitor principal (donde abre la ventana).
     let dpi0 = primary_dpi();
@@ -2643,12 +2904,18 @@ fn run() -> Result<(), String> {
         .name("renderer".into())
         .spawn(move || {
             let p = Renderer::prepare(&style2, dpi0, kind);
+            if let Ok(Some(dev)) = p.as_ref().map(|p| p.gpu_device()) {
+                cover::overlay::prewarm(dev, early.0.clone(), early.1.clone());
+            }
             // Despues de WARP, no al mismo tiempo: crear los dos dispositivos a la vez los pone en
             // fila (un lock del runtime) y el primer cuadro esperaba al de la placa de video.
             if kind == render::Kind::Warp && switch {
                 let _ = std::thread::Builder::new().name("renderer-gpu".into()).spawn(move || {
                     if let Ok(p) = Renderer::prepare(&style2, dpi0, render::Kind::Gpu) {
                         trace::mark("gpu-prepared");
+                        if let Some(dev) = p.gpu_device() {
+                            cover::overlay::prewarm(dev, early.0, early.1);
+                        }
                         *GPU.lock().unwrap() = Some(p);
                         gpu_target.post(WM_GPU_READY, WPARAM(0), LPARAM(0));
                     }
@@ -2661,7 +2928,10 @@ fn run() -> Result<(), String> {
     let (hl_shell, hl_cfg) = (shell.name.clone(), own.unwrap_or_else(|| loaded.cfg.clone()));
     let hl = std::thread::spawn(move || highlight::for_shell(&hl_shell, &hl_cfg));
 
-    let hwnd = unsafe { create_window(&style)? };
+    // `--settings`: donde y del tamaño en que se dejo la ultima vez (settings/winplace.rs).
+    SETTINGS_ONLY.store(settings_only, Ordering::Relaxed);
+    let place = if settings_only { settings::winplace::restore() } else { None };
+    let hwnd = unsafe { create_window(&style, place.map(|p| p.0))? };
     trace::mark("window-created");
     let dpi = unsafe { window_dpi(hwnd) };
     let mut renderer = prep.join().map_err(|_| "Could not start Direct3D.".to_string())?.and_then(|p| p.attach(hwnd)).map_err(|e| format!("Could not start Direct3D: {e}"))?;
@@ -2675,8 +2945,16 @@ fn run() -> Result<(), String> {
     // Terminal), con la barra y el panel alrededor. Sin marco: el tamaño de la ventana es el del
     // area de cliente.
     unsafe {
-        let (w, h) = Geom { s: dpi as f32 / 96.0, w: 0, h: 0, bare: false }.window_for(cols as u32, rows as u32, m.cell_w, m.cell_h);
-        let _ = SetWindowPos(hwnd, None, 0, 0, w as i32, h as i32, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        match place {
+            // Ya se creo ahi (en el monitor de ese lugar, con su escala): solo sacar el marco.
+            Some(([l, t, r, b], _)) => {
+                let _ = SetWindowPos(hwnd, None, l, t, r - l, b - t, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            }
+            None => {
+                let (w, h) = Geom { s: dpi as f32 / 96.0, w: 0, h: 0, bare: false }.window_for(cols as u32, rows as u32, m.cell_w, m.cell_h);
+                let _ = SetWindowPos(hwnd, None, 0, 0, w as i32, h as i32, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            }
+        }
         // La sombra de Windows alrededor de la ventana sin marco.
         let margins = MARGINS { cxLeftWidth: 0, cxRightWidth: 0, cyTopHeight: 1, cyBottomHeight: 0 };
         let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
@@ -2686,7 +2964,7 @@ fn run() -> Result<(), String> {
         os::backdrop(hwnd, true);
     }
     first.v.highlighter = hl.join().ok();
-    // El primer cuadro ya con el splash adentro.
+    // El primer cuadro ya con el cover adentro.
     first.pty.wait_pre(1000);
     target.set(hwnd);
 
@@ -2733,8 +3011,11 @@ fn run() -> Result<(), String> {
         next_spare,
         frame_pending: false,
         live_armed: false,
+        covered: false,
         over_only: false,
         live_at: None,
+        gpu_lost: false,
+        gpu_back: None,
         over_notice: false,
         last_consts: None,
         last_frame: Instant::now(),
@@ -2750,6 +3031,7 @@ fn run() -> Result<(), String> {
         comparing: false,
         embed: None,
         settings_only,
+        drag: None,
     };
     let frame_timer = app.frame_timer;
     trace::mark("app-ready");
@@ -2762,6 +3044,10 @@ fn run() -> Result<(), String> {
             spare_timer(hwnd);
         } else {
             show_window(hwnd);
+            // Maximizada si asi se cerro (en las pruebas no: activaria la ventana).
+            if place.is_some_and(|p| p.1) && !test_mode() {
+                let _ = ShowWindow(hwnd, SW_SHOWMAXIMIZED);
+            }
         }
         // El repuesto oculto se dibuja como va a quedar al mostrarse: con foco (salvo en modo prueba,
         // que se muestra sin activarse).
@@ -2772,7 +3058,9 @@ fn run() -> Result<(), String> {
             if hud {
                 a.toggle_hud();
             }
-            a.on_size()
+            a.on_size();
+            // El overlay del diseño: ya (si `prewarm` lo dejo listo, en este mismo cuadro), sin esperar al tick.
+            a.sync_overlay();
         });
         if settings_only {
             with_app_for(hwnd, |a| {
@@ -2846,7 +3134,7 @@ fn startup_shell(args: &[String], cfg: &Config) -> Result<pty::Shell, String> {
 fn start_dir(cfg: &Config, shell: &pty::Shell, cwd: Option<PathBuf>) -> Option<PathBuf> {
     let cwd = cwd.or_else(|| shell.cwd.clone());
     match cfg.startup.start_dir.as_str() {
-        "desktop-if-home" => splash::start_dir(shell, cwd),
+        "desktop-if-home" => cover::start_dir(shell, cwd),
         "home" | "" => cwd.or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from)),
         "inherit" => cwd.or_else(|| std::env::current_dir().ok()),
         p => cwd.or_else(|| Some(pty::expand(p))),
@@ -2935,7 +3223,8 @@ fn primary_dpi() -> u32 {
     }
 }
 
-unsafe fn create_window(style: &Style) -> Result<HWND, String> {
+/// `at`: el rectangulo donde crearla (izquierda, arriba, derecha, abajo); `None`, donde diga Windows.
+unsafe fn create_window(style: &Style, at: Option<[i32; 4]>) -> Result<HWND, String> {
     let module = GetModuleHandleW(None).map_err(|e| e.to_string())?;
     let hinst = HINSTANCE(module.0);
     let icon = LoadIconW(Some(hinst), PCWSTR(1 as *const u16)).ok();
@@ -2957,6 +3246,7 @@ unsafe fn create_window(style: &Style) -> Result<HWND, String> {
     // En modo prueba, WS_EX_NOACTIVATE: Windows tampoco la pasa al frente cuando se cierra la
     // ventana que tenia el foco (sin esto, una ventana de prueba al fondo podia quedar activa).
     let ex = if test_mode() { WS_EX_NOACTIVATE } else { WINDOW_EX_STYLE(0) };
-    CreateWindowExW(ex, w!("EthermWindow"), w!("Etherm"), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 800, 600, None, None, Some(hinst), None)
+    let [x, y, w, h] = at.map(|[l, t, r, b]| [l, t, r - l, b - t]).unwrap_or([CW_USEDEFAULT, CW_USEDEFAULT, 800, 600]);
+    CreateWindowExW(ex, w!("EthermWindow"), w!("Etherm"), WS_OVERLAPPEDWINDOW, x, y, w, h, None, None, Some(hinst), None)
         .map_err(|e| format!("Could not create the window: {e}"))
 }

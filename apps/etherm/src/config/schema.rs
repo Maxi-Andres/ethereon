@@ -503,15 +503,16 @@ pub enum Section {
     Keys,
     Profiles,
     StartupHotkey,
-    Splash,
+    Cover,
     Prompt,
     PsReadLine,
+    Online,
     Advanced,
 }
 
 #[allow(dead_code)]
 impl Section {
-    pub const ALL: [Section; 16] = [
+    pub const ALL: [Section; 17] = [
         Section::Appearance,
         Section::Font,
         Section::Cursor,
@@ -524,9 +525,10 @@ impl Section {
         Section::Keys,
         Section::Profiles,
         Section::StartupHotkey,
-        Section::Splash,
+        Section::Cover,
         Section::Prompt,
         Section::PsReadLine,
+        Section::Online,
         Section::Advanced,
     ];
 
@@ -544,9 +546,10 @@ impl Section {
             Section::Keys => "Keys",
             Section::Profiles => "Profiles",
             Section::StartupHotkey => "Startup & hotkey",
-            Section::Splash => "Splash",
+            Section::Cover => "Cover",
             Section::Prompt => "Prompt",
             Section::PsReadLine => "PSReadLine",
+            Section::Online => "Online",
             Section::Advanced => "Advanced",
         }
     }

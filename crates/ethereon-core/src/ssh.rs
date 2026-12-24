@@ -420,6 +420,11 @@ pub struct ExecResult {
     pub timed_out: bool,
 }
 
+/// Cuanto se espera a que una conexion ya abierta acepte un comando.
+const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
+/// Lo menos que tiene que mandar un comando para cortarlo por escribir sin parar.
+const FLOOD: usize = 64 << 20;
+
 /// Corre `command` en el destino. `stdin` (la contrasena de sudo) se escribe por la
 /// entrada estandar y despues se cierra: nunca va en la linea de comando.
 pub async fn exec(
@@ -430,15 +435,20 @@ pub async fn exec(
     max_bytes: usize,
 ) -> Result<ExecResult, russh::Error> {
     conn.touch();
-    let mut ch = conn.target().channel_open_session().await?;
+    // Una conexion que se corto sin avisar no contesta: se da por caida enseguida, y como el
+    // comando todavia no salio, quien llama puede probar con una nueva.
+    let mut ch = tokio::time::timeout(OPEN_TIMEOUT, conn.target().channel_open_session()).await.map_err(|_| russh::Error::ConnectionTimeout)??;
     ch.exec(true, command).await?;
+    // Desde aca el comando pudo haber arrancado: si la conexion se cae no es un error que
+    // quien llama reintente (correria dos veces), sino un comando sin codigo de salida.
     if let Some(s) = stdin {
         let line = Zeroizing::new(format!("{}\n", s.as_str()).into_bytes());
-        ch.data(&line[..]).await?;
+        let _ = ch.data(&line[..]).await;
     }
-    ch.eof().await?;
+    let _ = ch.eof().await;
 
     let mut r = ExecResult::default();
+    let mut got = 0;
     let deadline = tokio::time::Instant::now() + timeout;
     loop {
         let msg = match tokio::time::timeout_at(deadline, ch.wait()).await {
@@ -449,6 +459,9 @@ pub async fn exec(
                 break;
             }
         };
+        if let Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) = &msg {
+            got += data.len();
+        }
         match msg {
             Some(ChannelMsg::Data { data }) => push(&mut r.stdout, &data, max_bytes, &mut r.truncated),
             Some(ChannelMsg::ExtendedData { data, .. }) => push(&mut r.stderr, &data, max_bytes, &mut r.truncated),
@@ -457,8 +470,9 @@ pub async fn exec(
             Some(ChannelMsg::Close) | None => break,
             Some(_) => {}
         }
-        // Mucho mas de lo que se va a devolver: no tiene sentido seguir bajando.
-        if r.stdout.len() + r.stderr.len() >= max_bytes * 2 && r.truncated {
+        // Mucho mas de lo que se va a devolver: no tiene sentido seguir bajando. El tope es alto
+        // porque cerrar corta el comando, y una instalacion que escribe mucho tiene que terminar.
+        if got >= max_bytes.saturating_mul(2).max(FLOOD) && r.truncated {
             let _ = ch.close().await;
             break;
         }
@@ -481,9 +495,11 @@ pub fn sh_quote(s: &str) -> String {
 }
 
 /// Envuelve el comando para sudo: la contrasena se lee de stdin (`-S`), sin prompt
-/// (`-p ''`), y `-k` fuerza a pedirla siempre, asi nunca queda en la entrada del comando.
+/// (`-p ''`), y `-k` fuerza a pedirla aunque se haya usado hace poco. Con NOPASSWD sudo no la
+/// lee igual y quedaria en la entrada del comando (`cat` la mostraria): por eso adentro
+/// primero se tira lo que haya quedado y el comando arranca con la entrada vacia.
 pub fn sudo_wrap(command: &str) -> String {
-    format!("sudo -k -S -p '' -- sh -c {}", sh_quote(command))
+    format!("sudo -k -S -p '' -- sh -c {}", sh_quote(&format!("cat >/dev/null 2>&1; exec </dev/null; {command}")))
 }
 
 /// Shell interactiva con PTY, para la terminal de la interfaz.
@@ -604,6 +620,6 @@ mod tests {
     #[test]
     fn quoting() {
         assert_eq!(sh_quote("it's"), r"'it'\''s'");
-        assert_eq!(sudo_wrap("ls /root"), "sudo -k -S -p '' -- sh -c 'ls /root'");
+        assert_eq!(sudo_wrap("ls /root"), "sudo -k -S -p '' -- sh -c 'cat >/dev/null 2>&1; exec </dev/null; ls /root'");
     }
 }

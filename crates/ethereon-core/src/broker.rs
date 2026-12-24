@@ -174,8 +174,24 @@ impl ConsoleInput {
     /// Las lineas que quedan escritas, como las veria el equipo: los retrocesos borran, el
     /// espacio y el tab siguen la linea, y Enter (o cualquier otra tecla) la corta. Es lo
     /// que se revisa contra las reglas.
+    #[cfg(test)]
     fn lines(&self) -> Vec<String> {
-        let mut all = String::new();
+        self.lines_after("")
+    }
+
+    /// Lo mismo, si en la linea ya habia algo escrito sin mandar: mandar `rm ` y despues
+    /// `-rf /x` es escribir `rm -rf /x`.
+    fn lines_after(&self, before: &str) -> Vec<String> {
+        self.strokes(before).split('\r').map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect()
+    }
+
+    /// Lo que queda escrito en la ultima linea, sin mandar.
+    fn unsent(&self, before: &str) -> String {
+        self.strokes(before).rsplit('\r').next().unwrap_or_default().to_string()
+    }
+
+    fn strokes(&self, before: &str) -> String {
+        let mut all = before.to_string();
         for p in &self.parts {
             match p {
                 ConsolePart::Text(t) => all.push_str(&typed(t)),
@@ -191,7 +207,7 @@ impl ConsoleInput {
                 },
             }
         }
-        all.split('\r').map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect()
+        all
     }
 
     /// Solo despierta la consola: Enter, o texto en blanco.
@@ -296,6 +312,15 @@ struct Open {
     masker: Arc<Masker>,
 }
 
+/// Lo que hace falta para ofrecer volver a una copia del vault.
+#[derive(Clone, Debug, Serialize)]
+pub struct VaultCopies {
+    /// El archivo esta y no se entiende.
+    pub damaged: bool,
+    /// `AAAA-MM-DD`, del mas nuevo al mas viejo: como estaba antes del primer cambio de ese dia.
+    pub days: Vec<String>,
+}
+
 /// Una huella pendiente o un cambio de clave, para mostrar en la interfaz.
 #[derive(Clone, Debug, Serialize)]
 pub struct Alert {
@@ -308,7 +333,12 @@ pub struct Broker {
     dir: PathBuf,
     open: Mutex<Option<Open>>,
     audit: Audit,
-    pool: tokio::sync::Mutex<HashMap<String, Arc<Conn>>>,
+    pool: Mutex<HashMap<String, Arc<Conn>>>,
+    /// Quien esta conectando a cada host: los demas esperan esa misma conexion, y un host que no
+    /// responde no hace esperar a los otros.
+    dialing: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Sube cada vez que las conexiones abiertas dejan de valer (`drop_connections`, `lock`).
+    pool_turn: AtomicUsize,
     /// Puertos serie abiertos, por host. Uno solo por puerto: lo comparten la terminal y
     /// el agente.
     serial_pool: Mutex<HashMap<String, Arc<serial::Conn>>>,
@@ -333,13 +363,46 @@ pub struct Broker {
 
 /// Cuenta un comando en curso mientras vive.
 struct RunGuard<'a>(&'a AtomicUsize);
+/// Lo que se va a anotar de un pedido del agente. Si el agente corta la conexion, el pedido se
+/// abandona a mitad de camino: al soltarse sin haber terminado igual se anota (el comando pudo
+/// llegar al host).
+struct Unlogged<'a> {
+    broker: &'a Broker,
+    entry: Option<Entry>,
+}
+
+impl Unlogged<'_> {
+    fn entry(&mut self) -> &mut Entry {
+        self.entry.get_or_insert_default()
+    }
+
+    /// Termino: lo que se anota pasa a quien lo escribe.
+    fn done(mut self) -> Entry {
+        self.entry.take().unwrap_or_default()
+    }
+}
+
+impl Drop for Unlogged<'_> {
+    fn drop(&mut self) {
+        let Some(mut e) = self.entry.take() else { return };
+        let what = if e.decision.is_empty() {
+            e.decision = "withdrawn".into();
+            "the agent disconnected before it ran"
+        } else {
+            "the agent disconnected before the result; it may have run anyway"
+        };
+        e.detail = if e.detail.is_empty() { what.into() } else { format!("{}; {what}", e.detail) };
+        self.broker.log(e);
+    }
+}
+
 impl Drop for RunGuard<'_> {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
-fn now() -> String {
+pub fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
@@ -387,6 +450,8 @@ impl Broker {
             dir,
             open: Mutex::new(None),
             pool: Default::default(),
+            dialing: Default::default(),
+            pool_turn: AtomicUsize::new(0),
             serial_pool: Default::default(),
             approvals: Default::default(),
             inspect_windows: Default::default(),
@@ -459,6 +524,30 @@ impl Broker {
         Ok(())
     }
 
+    /// Las copias diarias del vault, y si el archivo se rompio (ver vault.rs).
+    pub fn vault_copies(&self) -> VaultCopies {
+        let path = self.vault_path();
+        VaultCopies { damaged: vault::damaged(&path), days: vault::copies(&path) }
+    }
+
+    /// Vuelve a la copia de ese dia y la abre. Solo si el vault falta o esta roto: con uno sano,
+    /// volver atras traeria reglas y tokens viejos sin que haga falta. Solo para la interfaz.
+    pub fn restore_copy(&self, day: &str, password: &str) -> Result<()> {
+        if self.is_unlocked() || (self.vault_exists() && !vault::damaged(&self.vault_path())) {
+            return Err(Error::Invalid("the vault is fine: there is nothing to restore".into()));
+        }
+        let (v, data) = vault::restore(&self.vault_path(), day, password)?;
+        self.set_open(v, data);
+        self.log(Entry {
+            device: "ui".into(),
+            command: format!("restore the vault from the copy of {day}"),
+            reason: "the vault file was damaged or missing".into(),
+            decision: "allowed".into(),
+            ..Default::default()
+        });
+        Ok(())
+    }
+
     /// Desbloquea con la clave que paso la version anterior al actualizarse.
     pub fn unlock_with_key(&self, key: vault::Key) -> Result<()> {
         let (v, data) = vault::open_with_key(&self.vault_path(), key)?;
@@ -486,7 +575,7 @@ impl Broker {
         let was = self.open.lock().unwrap().take().is_some();
         *self.revealed_at.lock().unwrap() = None;
         self.locks.fetch_add(1, Ordering::SeqCst);
-        self.pool.lock().await.clear();
+        self.forget_connections();
         self.close_serial(|_| true);
         for (_, p) in self.approvals.lock().unwrap().drain() {
             let _ = p.tx.send(Decision::Reject { note: Some("the vault was locked".into()) });
@@ -582,8 +671,33 @@ impl Broker {
         self.locks.load(Ordering::SeqCst)
     }
 
+    fn forget_connections(&self) {
+        let mut pool = self.pool.lock().unwrap();
+        self.pool_turn.fetch_add(1, Ordering::SeqCst);
+        pool.clear();
+    }
+
+    /// La conexion guardada de un host, si sigue viva.
+    fn pooled(&self, name: &str) -> Option<Arc<Conn>> {
+        let mut pool = self.pool.lock().unwrap();
+        let c = pool.get(name)?;
+        if c.is_closed() {
+            pool.remove(name);
+            return None;
+        }
+        Some(c.clone())
+    }
+
+    /// Saca `conn` del pool porque fallo; si otro pedido ya puso una nueva, esa se queda.
+    fn discard(&self, name: &str, conn: &Arc<Conn>) {
+        let mut pool = self.pool.lock().unwrap();
+        if pool.get(name).is_some_and(|c| Arc::ptr_eq(c, conn)) {
+            pool.remove(name);
+        }
+    }
+
     pub async fn drop_connections(&self) {
-        self.pool.lock().await.clear();
+        self.forget_connections();
         // Un puerto serie es exclusivo: si una terminal lo esta usando, se queda; si no,
         // se suelta para que la proxima conexion lo abra con los datos nuevos.
         self.close_serial(|c| !c.in_use());
@@ -703,8 +817,7 @@ impl Broker {
     /// base del modo Inspect cuando el host no tiene la suya: en un equipo de red los
     /// comandos que no cambian nada son `show`, `display`, `get`...
     pub fn evaluate(h: &Host, command: &str, pol: &Policy, deny: &[String]) -> Verdict {
-        let base = if h.is_serial() { policy::default_allowlist_serial() } else { policy::default_allowlist() };
-        policy::evaluate_with(command, pol, deny, &base)
+        policy::evaluate_with(command, pol, deny, h.is_serial())
     }
 
     /// El comando solo mira: pasaria el modo Inspect del host (su lista o lo que decide
@@ -790,7 +903,7 @@ impl Broker {
     pub async fn agent_run(&self, ctx: &AgentCtx, host: &str, command: &str, sudo: bool, reason: &str) -> Result<RunResult> {
         self.running.fetch_add(1, Ordering::Relaxed);
         let _guard = RunGuard(&self.running);
-        let mut entry = Entry {
+        let mut p = self.unlogged(Entry {
             device: ctx.device_name.clone(),
             client: ctx.client.clone(),
             host: host.into(),
@@ -798,20 +911,27 @@ impl Broker {
             sudo,
             reason: reason.into(),
             ..Default::default()
-        };
-        match self.agent_run_inner(ctx, host, command, sudo, reason, &mut entry).await {
-            Ok(r) => Ok(r),
-            Err(e) => {
-                if entry.decision.is_empty() {
-                    entry.decision = if matches!(e, Error::Locked) { "locked".into() } else { "error".into() };
-                }
-                if entry.detail.is_empty() {
-                    entry.detail = e.to_string();
-                }
-                self.log(entry);
-                Err(e)
+        });
+        let res = self.agent_run_inner(ctx, host, command, sudo, reason, p.entry()).await;
+        self.finish(p.done(), res)
+    }
+
+    fn unlogged(&self, entry: Entry) -> Unlogged<'_> {
+        Unlogged { broker: self, entry: Some(entry) }
+    }
+
+    /// Anota un `run` o una lectura/escritura de consola que termino, y devuelve el resultado.
+    fn finish<T>(&self, mut entry: Entry, res: Result<T>) -> Result<T> {
+        if let Err(e) = &res {
+            if entry.decision.is_empty() {
+                entry.decision = if matches!(e, Error::Locked) { "locked".into() } else { "error".into() };
+            }
+            if entry.detail.is_empty() {
+                entry.detail = e.to_string();
             }
         }
+        self.log(entry);
+        res
     }
 
     fn log(&self, e: Entry) {
@@ -927,7 +1047,6 @@ impl Broker {
         if settings.audit_output {
             entry.output = Some(masked_text);
         }
-        self.log(entry.clone());
         Ok(RunResult { edited_command: edited, ..r })
     }
 
@@ -1119,13 +1238,15 @@ impl Broker {
         if h.is_serial() {
             return Err(Error::Invalid(format!("`{}` is a serial console: it has no SSH connection", h.name)));
         }
-        let mut pool = self.pool.lock().await;
-        if let Some(c) = pool.get(&h.name) {
-            if !c.is_closed() {
-                return Ok(c.clone());
-            }
-            pool.remove(&h.name);
+        if let Some(c) = self.pooled(&h.name) {
+            return Ok(c);
         }
+        let turn = self.dialing.lock().unwrap().entry(h.name.clone()).or_default().clone();
+        let _one = turn.lock().await;
+        if let Some(c) = self.pooled(&h.name) {
+            return Ok(c);
+        }
+        let (locks, valid) = (self.lock_count(), self.pool_turn.load(Ordering::SeqCst));
         let hops = self.hops(h)?;
         let log = self.conn_log(&h.name);
         let conn = match ssh::connect(&hops, &log).await {
@@ -1138,7 +1259,15 @@ impl Broker {
                 return Err(e.into());
             }
         };
-        pool.insert(h.name.clone(), conn.clone());
+        // Se bloqueo mientras conectaba: esta conexion no sirve para nada.
+        if self.lock_count() != locks {
+            return Err(Error::Locked);
+        }
+        let mut pool = self.pool.lock().unwrap();
+        // Si en el medio se edito algo, sirve para este pedido pero no se guarda.
+        if self.pool_turn.load(Ordering::SeqCst) == valid {
+            pool.insert(h.name.clone(), conn.clone());
+        }
         Ok(conn)
     }
 
@@ -1309,22 +1438,32 @@ impl Broker {
         let mut attempt = 0;
         let out = loop {
             let conn = self.serial_connection(h).map_err(|_| generic("could not open the port"))?;
+            let mut sent = false;
             let res: std::io::Result<serial::ExecOut> = async {
                 self.serial_ready(h, conn.clone(), None).await?;
+                sent = true;
                 let (c, cmd, p) = (conn.clone(), command.to_string(), prompt.clone());
                 tokio::task::spawn_blocking(move || serial::exec(&c, &cmd, &p, timeout, max)).await.map_err(|e| std::io::Error::other(e.to_string()))?
             }
             .await;
             match res {
                 Ok(o) => break o,
-                // El puerto se cerro debajo (se desenchufo el cable): una vez mas con uno nuevo.
-                Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe && attempt == 0 => {
+                // El puerto se cerro debajo (se desenchufo el cable): una vez mas con uno nuevo,
+                // salvo que el comando ya haya salido (correria dos veces).
+                Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe && attempt == 0 && !sent => {
                     self.drop_serial(&h.name);
                     attempt += 1;
                 }
                 Err(e) => {
                     self.conn_log(&h.name)(format!("Command failed: {e}"));
+                    if e.kind() == std::io::ErrorKind::BrokenPipe {
+                        self.drop_serial(&h.name);
+                    }
+                    if let Some(told) = e.get_ref().and_then(|x| x.downcast_ref::<serial::Told>()) {
+                        return Err(Error::Invalid(format!("serial console of `{}`: {told}", h.name)));
+                    }
                     return Err(match e.kind() {
+                        _ if sent => generic("the port closed while the command was running, so it may have run"),
                         std::io::ErrorKind::PermissionDenied => generic("the console asked for a login that the host does not have"),
                         std::io::ErrorKind::TimedOut => generic("the device did not show a prompt"),
                         _ => generic("the port failed"),
@@ -1372,27 +1511,16 @@ impl Broker {
     ) -> Result<ConsoleResult> {
         self.running.fetch_add(1, Ordering::Relaxed);
         let _guard = RunGuard(&self.running);
-        let mut entry = Entry {
+        let mut p = self.unlogged(Entry {
             device: ctx.device_name.clone(),
             client: ctx.client.clone(),
             host: host.into(),
             command: send.as_ref().map(|s| s.display()).unwrap_or_else(|| "[console read]".into()),
             reason: reason.into(),
             ..Default::default()
-        };
-        match self.agent_console_inner(ctx, host, send, cursor, wait_ms, reason, &mut entry).await {
-            Ok(r) => Ok(r),
-            Err(e) => {
-                if entry.decision.is_empty() {
-                    entry.decision = if matches!(e, Error::Locked) { "locked".into() } else { "error".into() };
-                }
-                if entry.detail.is_empty() {
-                    entry.detail = e.to_string();
-                }
-                self.log(entry);
-                Err(e)
-            }
-        }
+        });
+        let res = self.agent_console_inner(ctx, host, send, cursor, wait_ms, reason, p.entry()).await;
+        self.finish(p.done(), res)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1432,6 +1560,7 @@ impl Broker {
             return Err(Error::Invalid(format!("rate limit: too many console calls per minute on `{host}`")));
         }
 
+        let generic = |what: &str| Error::Invalid(format!("serial console of `{}`: {what} (details in the connection log in Ethereon)", h.name));
         if let Some(s) = send.as_mut() {
             // Las teclas, antes de pedir nada: un nombre mal escrito no llega a la persona.
             s.check()?;
@@ -1442,7 +1571,6 @@ impl Broker {
 
         let started = Instant::now();
         let max = pol.max_output_kb.max(1) * 1024;
-        let generic = |what: &str| Error::Invalid(format!("serial console of `{}`: {what} (details in the connection log in Ethereon)", h.name));
         let conn = self.serial_connection(&h).map_err(|_| generic("could not open the port"))?;
         // Por defecto: escribir espera la respuesta unos segundos; leer devuelve lo que hay.
         let wait = Duration::from_millis(wait_ms.unwrap_or(if send.is_some() { 3000 } else { 0 }).min(60_000));
@@ -1455,6 +1583,13 @@ impl Broker {
                 (None, None) => c.cursor().saturating_sub(SCREEN as u64),
             };
             if let Some(i) = &input {
+                {
+                    let mut unsent = c.unsent.lock().unwrap();
+                    if !i.lines_after(&unsent).iter().all(|l| serial::logs_out(l)) {
+                        c.unsure.store(true, Ordering::SeqCst);
+                    }
+                    *unsent = i.unsent(&unsent);
+                }
                 for p in &i.parts {
                     match p {
                         ConsolePart::Text(t) => c.write(typed(t).as_bytes())?,
@@ -1475,7 +1610,7 @@ impl Broker {
         })
         .await
         .map_err(|e| Error::Invalid(e.to_string()))?;
-        let got = match res {
+        let mut got = match res {
             Ok(g) => g,
             Err(e) => {
                 self.conn_log(&h.name)(format!("Console failed: {e}"));
@@ -1492,16 +1627,23 @@ impl Broker {
         if !conn.in_use() {
             self.notifier.event("console", serde_json::json!({ "host": h.name }));
         }
-        let text = serial::console_text(&got.data);
+        // El agente elige desde donde lee: se enmascara con lo que venia antes, y el principio de
+        // un secreto que todavia esta llegando queda para la proxima lectura.
         let masker = self.masker()?;
-        let (output, masked) = masker.mask(&text);
+        let start = got.cursor - got.data.len() as u64;
+        let hold = masker.partial_tail(&got.data);
+        got.data.truncate(got.data.len() - hold);
+        got.cursor -= hold as u64;
+        let mut all = conn.before(start, SCREEN);
+        let before = serial::console_text(&all);
+        all.extend_from_slice(&got.data);
+        let (output, masked) = if got.data.is_empty() { Default::default() } else { masker.mask_after(&before, &serial::console_text(&all)) };
         entry.duration_ms = Some(started.elapsed().as_millis() as u64);
         entry.output_sha256 = audit::sha256_hex(&got.data);
         entry.masked = masked;
         if settings.audit_output && send.is_some() {
             entry.output = Some(output.clone());
         }
-        self.log(entry.clone());
         Ok(ConsoleResult { output, cursor: got.cursor, skipped: got.skipped, masked, edited_text: send.and_then(|s| s.edited) })
     }
 
@@ -1519,11 +1661,25 @@ impl Broker {
         reason: &str,
         entry: &mut Entry,
     ) -> Result<()> {
+        // Lo que ya hay en la linea sin mandar: lo que escribio el agente antes, y lo que se ve
+        // despues del prompt (tambien lo pudo escribir la persona).
+        let screen = || {
+            let Some(c) = self.serial_pool.lock().unwrap().get(&h.name).cloned() else { return (vec![String::new()], false) };
+            let line = c.screen_line();
+            let prompt = Regex::new(&h.serial.prompt).ok();
+            let typed = prompt.as_ref().and_then(|p| serial::typed_text(&line, p));
+            let asking = prompt.as_ref().is_some_and(|p| serial::pending(&line, p));
+            let own = c.unsent.lock().unwrap().clone();
+            let busy = asking || !own.trim().is_empty();
+            (std::iter::once(own).chain(typed).collect::<Vec<_>>(), busy)
+        };
         // Lo prohibido sigue prohibido en cualquier modo que escriba.
         let forbidden = |s: &ConsoleInput| {
             let free = Policy { mode: Mode::Guarded, ..pol.clone() };
-            s.lines().into_iter().find_map(|l| match Self::evaluate(h, &l, &free, deny) {
-                Verdict::Deny(why) => Some(format!("`{l}`: {why}")),
+            let lines = screen().0.into_iter().flat_map(|before| s.lines_after(&before)).collect::<Vec<_>>();
+            lines.into_iter().find_map(|l| match Self::evaluate(h, &l, &free, deny) {
+                // La linea puede tener algo que escribio la persona: enmascarada.
+                Verdict::Deny(why) => Some(format!("`{}`: {why}", self.masker().map(|m| m.mask(&l).0).unwrap_or_default())),
                 _ => None,
             })
         };
@@ -1549,8 +1705,10 @@ impl Broker {
                     entry.decision = "denied".into();
                     return Err(Error::Invalid(format!("rejected: {why}")));
                 }
-                // Despertar la consola con un Enter no cambia nada: no se pregunta.
-                if s.only_enter() {
+                // Despertar la consola con un Enter no cambia nada: no se pregunta. Si hay una
+                // pregunta en pantalla o algo escrito sin mandar, ese Enter si hace algo.
+                let busy = screen().1;
+                if s.only_enter() && !busy {
                     entry.decision = "allowed".into();
                     return Ok(());
                 }
@@ -1564,6 +1722,8 @@ impl Broker {
                     device: ctx.device_name.clone(),
                     warnings: if s.has_break() {
                         vec!["sends a Break: on many devices this stops the boot and enters the ROM monitor".into()]
+                    } else if busy {
+                        vec!["the console is waiting for an answer or already has text typed: check it before approving".into()]
                     } else {
                         vec!["typed into the console as is".into()]
                     },
@@ -1608,7 +1768,7 @@ impl Broker {
             let id = h.sudo_credential.clone().unwrap_or_default();
             let pw = self
                 .read(|d| d.credentials.iter().find(|c| c.id == id).map(|c| Zeroizing::new(c.secret.clone())))?
-                .ok_or(Error::NotFound(format!("sudo credential `{id}`")))?;
+                .ok_or_else(|| self.agent_conn_err(h, Error::NotFound(format!("sudo credential `{id}`"))))?;
             Some(pw)
         } else {
             None
@@ -1619,15 +1779,18 @@ impl Broker {
         let timeout = Duration::from_secs(pol.timeout_secs.max(1));
         let mut attempt = 0;
         let out = loop {
-            let conn = self.connection(h).await?;
+            let conn = self.connection(h).await.map_err(|e| self.agent_conn_err(h, e))?;
             match ssh::exec(&conn, &real, stdin.clone(), timeout, max).await {
                 Ok(o) => break o,
                 // La conexion guardada se cayo: una vez mas con una nueva.
                 Err(_) if attempt == 0 => {
-                    self.pool.lock().await.remove(&h.name);
+                    self.discard(&h.name, &conn);
                     attempt += 1;
                 }
-                Err(e) => return Err(Error::Invalid(format!("ssh error: {e}"))),
+                Err(e) => {
+                    self.conn_log(&h.name)(format!("Command failed: {e}"));
+                    return Err(Error::Invalid(format!("the connection to `{}` failed (details in the connection log in Ethereon)", h.name)));
+                }
             }
         };
         let masker = self.masker()?;
@@ -1636,8 +1799,10 @@ impl Broker {
             all.extend_from_slice(&out.stderr);
             audit::sha256_hex(&all)
         };
-        let (stdout, n1) = masker.mask(&String::from_utf8_lossy(&out.stdout));
-        let (stderr, n2) = masker.mask(&String::from_utf8_lossy(&out.stderr));
+        // Cortada en el limite, la salida puede terminar en medio de un secreto.
+        let whole = |b: &[u8]| String::from_utf8_lossy(&b[..b.len() - if out.truncated { masker.partial_tail(b) } else { 0 }]).into_owned();
+        let (stdout, n1) = masker.mask(&whole(&out.stdout));
+        let (stderr, n2) = masker.mask(&whole(&out.stderr));
         let joined = format!("{stdout}{}{stderr}", if stderr.is_empty() { "" } else { "\n--- stderr ---\n" });
         Ok((
             RunResult {
@@ -1663,9 +1828,9 @@ impl Broker {
     pub async fn agent_download(&self, ctx: &AgentCtx, host: &str, path: &str, reason: &str) -> Result<DownloadResult> {
         self.running.fetch_add(1, Ordering::Relaxed);
         let _guard = RunGuard(&self.running);
-        let mut entry = self.file_entry(ctx, host, format!("download {path}"), reason);
-        let res = self.agent_download_inner(ctx, host, path, reason, &mut entry).await;
-        self.finish_file(entry, res)
+        let mut p = self.unlogged(self.file_entry(ctx, host, format!("download {path}"), reason));
+        let res = self.agent_download_inner(ctx, host, path, reason, p.entry()).await;
+        self.finish_file(p.done(), res)
     }
 
     /// Sube `content` (texto del pedido) o el archivo `local_path` de esta PC a `path`.
@@ -1682,9 +1847,9 @@ impl Broker {
     ) -> Result<UploadResult> {
         self.running.fetch_add(1, Ordering::Relaxed);
         let _guard = RunGuard(&self.running);
-        let mut entry = self.file_entry(ctx, host, format!("upload {path}"), reason);
-        let res = self.agent_upload_inner(ctx, host, path, content, local_path, overwrite, reason, &mut entry).await;
-        self.finish_file(entry, res)
+        let mut p = self.unlogged(self.file_entry(ctx, host, format!("upload {path}"), reason));
+        let res = self.agent_upload_inner(ctx, host, path, content, local_path, overwrite, reason, p.entry()).await;
+        self.finish_file(p.done(), res)
     }
 
     fn file_entry(&self, ctx: &AgentCtx, host: &str, command: String, reason: &str) -> Entry {
@@ -1752,10 +1917,10 @@ impl Broker {
         let mut attempt = 0;
         loop {
             let conn = self.connection(h).await.map_err(|e| self.agent_conn_err(h, e))?;
-            match files::Sftp::open(conn).await {
+            match files::Sftp::open(conn.clone()).await {
                 Ok(s) => return Ok(s),
                 Err(_) if attempt == 0 => {
-                    self.pool.lock().await.remove(&h.name);
+                    self.discard(&h.name, &conn);
                     attempt += 1;
                 }
                 Err(e) => {
@@ -1972,7 +2137,7 @@ impl Broker {
                 sftp
             }
         };
-        timed(tokio::time::Instant::now() + timeout, transfer::write_replace(sftp.session(), &plan, &data)).await?;
+        timed(tokio::time::Instant::now() + timeout, transfer::write_replace(&sftp, &plan, &data)).await?;
         if plan.exists {
             entry.detail = [entry.detail.as_str(), "replaced the existing file"].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("; ");
         }
@@ -2047,7 +2212,7 @@ impl Broker {
                 }
             }
             let idle = Duration::from_secs(s.keep_alive_minutes.max(1) * 60);
-            self.pool.lock().await.retain(|_, c| !c.is_closed() && c.last_used.lock().unwrap().elapsed() < idle);
+            self.pool.lock().unwrap().retain(|_, c| !c.is_closed() && c.last_used.lock().unwrap().elapsed() < idle);
             // Un puerto serie con una terminal abierta no esta sin uso.
             self.close_serial(|c| c.is_closed() || (!c.in_use() && c.last_used.lock().unwrap().elapsed() >= idle));
         }
@@ -2284,6 +2449,83 @@ mod tests {
         assert!(b.agent_name_terminal(&ctx, "a1b2c3d4e5f6", " \t ").is_err());
     }
 
+    /// Volver a una copia del vault: solo con el de ahora roto o borrado, y queda en la auditoria.
+    #[tokio::test]
+    async fn a_copy_is_restored_only_when_the_vault_is_broken() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.json");
+        let b = Broker::new(dir.path().to_path_buf(), Arc::new(Quiet));
+        b.create("tester-pass-123").unwrap();
+        b.write(|d| Ok(d.denylist.push("uno".into()))).unwrap();
+        let day = b.vault_copies().days.remove(0);
+        assert!(b.restore_copy(&day, "tester-pass-123").is_err(), "abierto");
+        b.lock().await;
+        assert!(!b.vault_copies().damaged);
+        assert!(b.restore_copy(&day, "tester-pass-123").is_err(), "cerrado pero sano");
+        for broken in [true, false] {
+            if broken {
+                std::fs::write(&path, vec![0; 500]).unwrap();
+            } else {
+                std::fs::remove_file(&path).unwrap();
+            }
+            assert_eq!(b.vault_copies().damaged, broken);
+            assert!(b.restore_copy(&day, "otra-clave").is_err());
+            assert!(!b.is_unlocked());
+            b.restore_copy(&day, "tester-pass-123").unwrap();
+            assert!(b.is_unlocked() && !b.read(|d| d.denylist.contains(&"uno".to_string())).unwrap());
+            b.lock().await;
+            b.unlock("tester-pass-123").unwrap();
+            b.lock().await;
+        }
+        let log = std::fs::read_to_string(dir.path().join("audit.jsonl")).unwrap();
+        assert_eq!(log.matches("restore the vault from the copy of").count(), 2);
+    }
+
+    fn cred(id: &str, secret: &str) -> Credential {
+        Credential {
+            id: id.into(),
+            kind: CredentialKind::Password,
+            username: String::new(),
+            secret: secret.into(),
+            passphrase: String::new(),
+            certificate: String::new(),
+            note: String::new(),
+        }
+    }
+
+    fn ssh_host(name: &str, port: u16) -> Host {
+        Host { name: name.into(), hostname: "127.0.0.1".into(), port, user: "x".into(), credential: "pw".into(), ..Default::default() }
+    }
+
+    /// Un host que acepta y no contesta no frena a los demas ni al bloqueo, y si se bloqueo
+    /// mientras conectaba, esa conexion no se usa.
+    #[tokio::test]
+    async fn a_silent_host_holds_nobody_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = Broker::new(dir.path().to_path_buf(), Arc::new(Quiet));
+        b.create("tester-pass-123").unwrap();
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let slow = ssh_host("slow", silent.local_addr().unwrap().port());
+        // Un puerto que se cierra enseguida: ese host falla rapido.
+        let gone = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let fast = ssh_host("fast", gone.local_addr().unwrap().port());
+        drop(gone);
+        b.write(|d| {
+            d.credentials.push(cred("pw", "clave-de-prueba"));
+            d.hosts.extend([slow.clone(), fast.clone()]);
+            Ok(())
+        })
+        .unwrap();
+        let (b2, s2) = (b.clone(), slow.clone());
+        let waiting = tokio::spawn(async move { b2.connection(&s2).await.map(|_| ()) });
+        let _held = tokio::time::timeout(Duration::from_secs(5), silent.accept()).await.expect("no se conecto").unwrap();
+        let quick = Duration::from_secs(5);
+        assert!(tokio::time::timeout(quick, b.connection(&fast)).await.expect("espero al otro host").is_err());
+        tokio::time::timeout(quick, b.lock()).await.expect("el bloqueo espero al host");
+        assert!(!b.is_unlocked() && !waiting.is_finished());
+        waiting.abort();
+    }
+
     /// Un switch por consola serial, con login y `enable`: el agente corre un comando de solo
     /// lectura, recibe la salida con los secretos tapados y el prompt; lo que configura se
     /// rechaza; y ni el puerto ni las credenciales salen por `list_hosts` ni por los errores.
@@ -2362,6 +2604,37 @@ mod tests {
         assert!(link.written().len() > 0);
         let e = b.agent_run(&ctx, "sw1", "show run", false, "x").await.unwrap_err();
         assert!(matches!(e, Error::Locked));
+    }
+
+    /// El agente corta mientras el comando corre: se anota igual, porque ya salio hacia el equipo.
+    #[tokio::test]
+    async fn a_dropped_request_is_still_audited() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = Broker::new(dir.path().to_path_buf(), Arc::new(Quiet));
+        b.create("tester-pass-123").unwrap();
+        b.write(|d| {
+            d.hosts.push(Host {
+                name: "sw1".into(),
+                transport: Transport::Serial,
+                serial: SerialConfig { port: "COM99".into(), ..Default::default() },
+                policy: Some(Policy { mode: Mode::Guarded, timeout_secs: 2, ..Default::default() }),
+                ..Default::default()
+            });
+            Ok(())
+        })
+        .unwrap();
+        // Contesta al Enter y a nada mas: el comando se queda esperando el prompt.
+        let link = FakeLink::new(&[("\r", "\r\nsw1#")]);
+        b.add_serial_connection("sw1", serial::Conn::new(Box::new(link.clone())).unwrap());
+        let (_, token) = b.create_device("pc", None, vec![]).unwrap();
+        let ctx = b.authenticate(&token, "127.0.0.1", "s1").unwrap();
+        let run = tokio::time::timeout(Duration::from_millis(1500), b.agent_run(&ctx, "sw1", "reload in 5", false, "x")).await;
+        assert!(run.is_err(), "it was cut while running");
+        assert!(link.written().contains("reload in 5"));
+        let log = b.audit().search("reload in 5", 10);
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].decision, "allowed");
+        assert!(log[0].detail.contains("disconnected before the result"), "{}", log[0].detail);
     }
 
     /// Ventana de inspeccion en un host con aprobacion: aprobar un pedido que solo mira con
@@ -2552,6 +2825,18 @@ mod tests {
         assert!(screen.output.contains("Username:") && screen.output.contains("BOOT="), "{screen:?}");
         let none = b.agent_console(&ctx, "sw", None, Some(r.cursor), None, "").await.unwrap();
         assert_eq!(none.output, "");
+        // Empezar a leer en medio de un secreto, o cuando todavia no llego entero, no lo muestra.
+        link.push(b"\r\nkey s3cre");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let half = b.agent_console(&ctx, "sw", None, Some(r.cursor), None, "").await.unwrap();
+        assert_eq!(half.output.trim(), "key");
+        link.push(b"t-pass\r\nswitch: ");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        for at in [half.cursor, half.cursor + 3, half.cursor + 6] {
+            let rest = b.agent_console(&ctx, "sw", None, Some(at), None, "").await.unwrap();
+            assert!(rest.output.contains("***\nswitch:") && !rest.output.contains("pass"), "{rest:?}");
+        }
+        let r = b.agent_console(&ctx, "sw", None, None, None, "").await.unwrap();
         // Lo que escribe la persona en su terminal tambien lo ve el agente, con el cursor.
         link.push(b"\r\nswitch: boot\r\n");
         let seen = b.agent_console(&ctx, "sw", None, Some(r.cursor), Some(1500), "").await.unwrap();
@@ -2563,6 +2848,17 @@ mod tests {
         let e = b.agent_console(&ctx, "sw", send("rm -rf /x", &["backspace", "enter"]), None, None, "x").await.unwrap_err().to_string();
         assert!(e.contains("rejected"), "{e}");
         assert!(!link.written().contains("rm -rf"));
+        // Ni en dos partes: la primera sola no dice nada, la segunda completa la linea.
+        assert!(b.agent_console(&ctx, "sw", send("rm ", &[]), None, Some(100), "x").await.is_ok());
+        let e = b.agent_console(&ctx, "sw", send("-rf /x", &["enter"]), None, None, "x").await.unwrap_err().to_string();
+        assert!(e.contains("rejected") && e.contains("rm -rf /x"), "{e}");
+        assert!(!link.written().contains("rm -rf"));
+        // Con eso sin mandar, `run` no toca la consola: su Enter lo mandaria.
+        let before = link.written();
+        let e = b.agent_run(&ctx, "sw", "show version", false, "x").await.unwrap_err().to_string();
+        assert!(e.contains("text typed and not sent"), "{e}");
+        assert_eq!(link.written(), before);
+        assert!(b.agent_console(&ctx, "sw", send("", &["ctrl-c"]), None, Some(100), "x").await.is_ok());
         // Una tecla que no existe se rechaza antes de escribir nada.
         let e = b.agent_console(&ctx, "sw", send("", &["f13"]), None, None, "x").await.unwrap_err().to_string();
         assert!(e.contains("unknown key"), "{e}");
@@ -2576,6 +2872,15 @@ mod tests {
         // Con aprobacion: un Enter solo pasa; lo demas espera a la persona.
         set_mode(Mode::Approval);
         assert!(b.agent_console(&ctx, "sw", send("", &["enter"]), None, Some(300), "x").await.is_ok());
+        // Salvo que en pantalla haya una pregunta: ahi ese Enter la contesta, y lo ve la persona.
+        link.push(b"\r\nProceed with reload? [confirm]");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let writes = link.written();
+        let ask = tokio::time::timeout(Duration::from_millis(300), b.agent_console(&ctx, "sw", send("", &["enter"]), None, Some(100), "x")).await;
+        assert!(ask.is_err(), "it waits for a person");
+        assert_eq!(link.written(), writes);
+        link.push(b"n\r\nswitch: ");
+        tokio::time::sleep(Duration::from_millis(100)).await;
         let b2 = b.clone();
         let ctx2 = ctx.clone();
         let pending = tokio::spawn(async move { b2.agent_console(&ctx2, "sw", send_owned("reset", &["enter"]), None, Some(300), "reboot").await });
@@ -2699,6 +3004,12 @@ mod tests {
         // Muy grande, antes de conectar.
         let big = "x".repeat(1024 * 1024 + 1);
         assert!(up_err(b.agent_upload(&ctx, "guarded", "/tmp/big", Some(&big), None, false, "x").await).contains("limit"));
+
+        // `run` contra un host que no responde: el error tampoco dice la direccion ni el usuario
+        // (ni al agente ni en la auditoria).
+        let e = b.agent_run(&ctx, "guarded", "uptime", false, "x").await.unwrap_err().to_string();
+        assert!(e.contains("could not connect to `guarded`") && !e.contains("127.0.0.1") && !e.contains("deploy"), "{e}");
+        assert_eq!(b.audit().search("uptime", 1)[0].detail, e);
 
         // La auditoria tiene cada intento, rechazado, con tamano y hash cuando hay contenido.
         let log = b.audit().search("upload /tmp/", 20);

@@ -10,6 +10,8 @@
 //! - Las listas que se recorren con flechas (esquemas, fuentes, la paleta de comandos) muestran
 //!   cada opcion sin guardarla (`preview`); Enter se queda con ella y Esc vuelve.
 //! - "Sample" cambia la grilla por una muestra fija (`sample.rs`) para ver todo junto.
+//! - Ctrl+Shift+S (`settings_live_toggle`) lo abre sobre la pestaña en "This tab" en todas las
+//!   secciones, Cover incluida: ni muestra ni vista previa salvo que se elijan a mano.
 //!
 //! No cuesta nada hasta que se abre: el estado se crea al abrir (`Option<Box<Drawer>>` en `App`) y
 //! el atlas de la interfaz crece mientras esta abierto (ver `Renderer::ui_grow`).
@@ -18,7 +20,9 @@ pub mod draw;
 pub mod fontpick;
 pub mod rows;
 pub mod sample;
+pub mod scroll;
 pub mod textfield;
+pub mod winplace;
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -30,7 +34,8 @@ use crate::keys::{self, Action, Chord};
 use crate::ui::Face;
 use crate::App;
 use crate::shell::{self, prompt};
-use crate::splash::preview;
+use crate::cover::design::Role;
+use crate::cover::preview;
 use rows::{Btn, Row, RowKind, SegField, Target};
 use textfield::{Edit, TextField};
 
@@ -104,9 +109,9 @@ pub enum Hit {
     Close,
     /// "Compare": mantenido, se ve como antes de abrir settings.
     Compare,
-    /// This tab / Sample (o Preview, en Splash).
+    /// This tab / Sample (o Preview, en Cover).
     Mode(bool),
-    /// Debajo de la vista previa del splash.
+    /// Debajo de la vista previa del cover.
     Replay,
     Search,
     SearchClear,
@@ -146,10 +151,28 @@ pub struct PopItem {
 
 pub enum Popup {
     /// Lista (opciones, esquemas, fuentes, perfiles). `preview`: recorrerla con flechas muestra
-    /// cada una sin guardarla.
-    List { row: usize, items: Vec<PopItem>, sel: usize, scroll: usize, filter: TextField, preview: bool, before: Config },
+    /// cada una sin guardarla. `scroll` y `rows`: la primera fila visible y cuantas se ven (las
+    /// fija el dibujo segun la ventana; ver `scroll.rs`).
+    List { row: usize, items: Vec<PopItem>, sel: usize, scroll: usize, rows: usize, filter: TextField, preview: bool, before: Config },
     /// Color: referencias del esquema, hexadecimal y H/S/L.
     Color { row: usize, text: TextField, hsl: [f32; 3], before: Config },
+}
+
+impl Popup {
+    /// Una lista recien abierta, con `sel` elegida y a la vista.
+    fn list(row: usize, items: Vec<PopItem>, sel: usize, preview: bool, before: Config) -> Self {
+        let scroll = scroll::open(sel, items.len(), scroll::ROWS);
+        Popup::List { row, items, sel, scroll, rows: scroll::ROWS, filter: TextField::default(), preview, before }
+    }
+}
+
+/// La lista abierta: que se vea la opcion elegida (si el filtro la deja), sin pasar del final.
+fn list_reveal(items: &[PopItem], filter: &str, sel: usize, scroll: &mut usize, rows: usize) {
+    let vis = App::filtered(items, filter);
+    *scroll = match vis.iter().position(|i| *i == sel) {
+        Some(p) => scroll::reveal(*scroll, p, vis.len(), rows),
+        None => scroll::clamp(*scroll, vis.len(), rows),
+    };
 }
 
 /// Grabando una combinacion de teclas.
@@ -173,25 +196,116 @@ pub struct Shown {
 
 /// Las opciones de texto que se eligen de una lista que cambia (perfiles, diseños).
 pub fn picks(key: &str) -> bool {
-    matches!(key, "profiles.default" | "splash.design" | "splash.overlay")
+    matches!(key, "profiles.default" | "cover.design" | "cover.overlay" | "cover.render" | "live.overlay")
 }
 
-/// Elegir un diseño es usarlo: el preset pasa a ser ese (y sacarlo lo deja en `auto`).
+/// Elegir un diseño es usarlo: el preset pasa a ser ese (y sacarlo lo deja en `auto`), con el modo de
+/// render que tenia ese diseño. Elegir un modo lo recuerda para el diseño que se ve
+/// (`[cover.render_by_design]`), asi cada uno vuelve con el suyo.
 fn follow_design(key: &str, c: &mut Config) {
-    use config::sections::splash::Preset;
-    if key == "splash.design" {
-        if !c.splash.design.is_empty() {
-            c.splash.preset = Preset::Design;
-        } else if c.splash.preset == Preset::Design {
-            c.splash.preset = Preset::Auto;
+    use config::sections::cover::Preset;
+    let name = c.cover.design.trim().to_string();
+    if key == "cover.design" {
+        if !c.cover.design.is_empty() {
+            c.cover.preset = Preset::Design;
+        } else if c.cover.preset == Preset::Design {
+            c.cover.preset = Preset::Auto;
+        }
+        let own = c.cover.render_by_design.entries().iter().find(|(k, _)| k.trim().eq_ignore_ascii_case(&name)).and_then(|(_, v)| v.as_str().map(str::to_string));
+        c.cover.render = own.unwrap_or_default();
+    }
+    if key == "cover.render" && !name.is_empty() {
+        let mode = c.cover.render.trim().to_string();
+        let map = &mut c.cover.render_by_design;
+        let had: Vec<String> = map.entries().iter().filter(|(k, _)| k.trim().eq_ignore_ascii_case(&name)).map(|(k, _)| k.clone()).collect();
+        for k in had {
+            map.remove_entry(&k);
+        }
+        if !mode.is_empty() {
+            map.set_entry(&name, Value::Str(mode));
         }
     }
 }
 
-/// La vista previa del splash: el ultimo que llego y el pedido en curso. Se pide uno por vez y al
+// --- Los diseños en las listas: covers en Design, efectos en Live overlay ---
+
+/// Que tiene que ser un diseño para estar en la lista de la fila `key`.
+fn role_for(key: &str) -> Option<Role> {
+    match key {
+        "cover.design" => Some(Role::Cover),
+        "live.overlay" => Some(Role::Effect),
+        _ => None,
+    }
+}
+
+/// Lo que se dice al lado de un valor que no es para la fila `key` (uno que ya estaba en la config:
+/// se sigue mostrando, con esto). `found`: `None`, no hay tal diseño; `Some(None)`, su design.json no
+/// se puede leer.
+fn misfit_of(key: &str, found: Option<Option<Role>>) -> Option<&'static str> {
+    let want = role_for(key)?;
+    match found {
+        None => Some("not found"),
+        Some(None) => Some("can't be read"),
+        Some(Some(r)) if r == want => None,
+        Some(Some(_)) if want == Role::Cover => Some("not a cover"),
+        Some(Some(_)) => Some("not an effect"),
+    }
+}
+
+/// `misfit_of` del diseño `name` (vacio, `off` o `none`: ninguno, nada que decir).
+pub fn misfit(key: &str, name: &str) -> Option<&'static str> {
+    let name = name.trim();
+    if matches!(name, "" | "off" | "none") {
+        return None;
+    }
+    misfit_of(key, crate::cover::design::find(name).map(|d| crate::cover::design::role(&d)))
+}
+
+/// La lista de una fila de diseños: (valor, nombre, ayuda). `all`: los de la carpeta con lo que son;
+/// `cur`: el valor de la fila y lo que es (como en `misfit_of`). Design: ninguno y los covers; Live
+/// overlay: ninguno y los efectos; Overlay (`[cover] overlay`, de antes de Live overlay): auto, off y
+/// el que tiene. El valor de ahora queda aunque no sea de la lista, con lo que le pasa al lado.
+fn design_choices(key: &str, all: &[(String, Option<Role>)], cur: (&str, Option<Option<Role>>)) -> Vec<(String, String, String)> {
+    let s = |x: &str| x.to_string();
+    let mut out = match key {
+        "cover.overlay" => vec![(s("auto"), s("Auto"), s("the design's own art")), (s("off"), s("Off"), String::new())],
+        _ => vec![(String::new(), s("None"), String::new())],
+    };
+    if let Some(want) = role_for(key) {
+        out.extend(all.iter().filter(|(_, r)| *r == Some(want)).map(|(n, _)| (n.clone(), n.clone(), String::new())));
+    }
+    let name = cur.0.trim();
+    if !matches!(name, "" | "auto" | "off" | "none") && !out.iter().any(|(v, _, _)| v.eq_ignore_ascii_case(name)) {
+        let hint = if key == "cover.overlay" { "replaces the art" } else { misfit_of(key, cur.1).unwrap_or("") };
+        out.push((name.to_string(), name.to_string(), hint.to_string()));
+    }
+    out
+}
+
+/// El diseño de `[cover] overlay` que "Move to Live overlay" pasa a `[live] overlay`: uno puesto a
+/// mano que no es el del cover (ese es lo mismo que auto) ni `off`.
+pub fn overlay_to_move(cfg: &Config) -> Option<String> {
+    let Auto::Set(v) = &cfg.cover.overlay else { return None };
+    let name = v.trim();
+    if matches!(name, "" | "off" | "none" | "auto") || crate::cover::overlay::with_cover(cfg) {
+        return None;
+    }
+    Some(name.to_string())
+}
+
+/// "Move to Live overlay": el diseño de `[cover] overlay` va a `[live] overlay` y `[cover] overlay`
+/// vuelve a auto, asi el cover dibuja su arte y el otro va encima. `false`: no habia que mover.
+pub fn move_to_live(c: &mut Config) -> bool {
+    let Some(name) = overlay_to_move(c) else { return false };
+    c.live.overlay = name;
+    c.cover.overlay = Auto::Preset;
+    true
+}
+
+/// La vista previa del cover: el ultimo que llego y el pedido en curso. Se pide uno por vez y al
 /// llegar se pide otro si la config ya es otra, asi un deslizador se ve mientras se mueve.
 #[derive(Default)]
-pub struct SplashView {
+pub struct CoverView {
     /// Se esta viendo (lo pone `App::sample_view` en cada cuadro).
     pub on: bool,
     pub shot: preview::Shot,
@@ -262,10 +376,12 @@ pub struct Drawer {
     pub prompt_key: u64,
     /// Los colores que pone el perfil con athanor (para la muestra de PSReadLine), leidos una vez.
     pub prof: Option<Option<shell::sample::ProfileColors>>,
-    /// La vista previa del splash (seccion Splash).
-    pub splash: Option<SplashView>,
-    /// En Splash, ver la pestaña en vez de la vista previa.
-    splash_tab: bool,
+    /// La vista previa del cover (seccion Cover).
+    pub cover: Option<CoverView>,
+    /// En Cover, ver la pestaña en vez de la vista previa.
+    cover_tab: bool,
+    /// Abierto con Ctrl+Shift+S: sobre la pestaña, sin muestra ni vista previa salvo que se pidan.
+    pub live: bool,
     /// La muestra armada es la de la shell (paginas Prompt y PSReadLine) o la general.
     pub sample_shell: bool,
 }
@@ -308,32 +424,33 @@ impl Drawer {
             prompt_key: 0,
             prof: None,
             sample_shell: false,
-            splash: None,
-            splash_tab: false,
+            cover: None,
+            cover_tab: false,
+            live: false,
         }
     }
 
-    /// Se esta en las opciones del splash (la seccion, o una fila suya al buscar).
-    pub fn on_splash(&self) -> bool {
+    /// Se esta en las opciones del cover (la seccion, o una fila suya al buscar).
+    pub fn on_cover(&self) -> bool {
         if self.search.text.trim().is_empty() {
-            return self.section == Section::Splash;
+            return self.section == Section::Cover;
         }
         self.zone == Zone::Rows
             && self.row().is_some_and(|r| match &r.kind {
-                RowKind::Edit { target, .. } | RowKind::Item { target, .. } | RowKind::Add(target) => target.setting().section == Section::Splash,
-                RowKind::Button(b) => matches!(b, Btn::Replay | Btn::PickMedia | Btn::PickMediaFolder),
+                RowKind::Edit { target, .. } | RowKind::Item { target, .. } | RowKind::Add(target) => target.setting().section == Section::Cover,
+                RowKind::Button(b) => matches!(b, Btn::Replay | Btn::PickMedia | Btn::PickMediaFolder | Btn::MoveToLive),
                 _ => false,
             })
     }
 
     /// Lo que dice el control del encabezado: false, la pestaña; true, la muestra o la vista previa.
     pub fn mode(&self) -> bool {
-        if self.on_splash() { !self.splash_tab } else { self.sample }
+        if self.on_cover() { !self.cover_tab } else { self.sample }
     }
 
     pub fn set_mode(&mut self, on: bool) {
-        if self.on_splash() {
-            self.splash_tab = !on;
+        if self.on_cover() {
+            self.cover_tab = !on;
         } else {
             self.sample = on;
             self.sample_emu = None;
@@ -342,7 +459,7 @@ impl Drawer {
 
     /// La grilla que reemplaza a la pestaña (despues de `App::sample_view`).
     pub fn grid_shown(&mut self) -> Option<(&mut crate::emu::Emu, &mut crate::view::ViewState)> {
-        if let Some(v) = self.splash.as_mut().filter(|v| v.on) {
+        if let Some(v) = self.cover.as_mut().filter(|v| v.on) {
             return v.emu.as_mut().map(|(e, v)| (e, v));
         }
         self.sample_emu.as_mut().map(|(e, v, _, _)| (e, v))
@@ -374,7 +491,7 @@ impl Drawer {
 /// lleva el estilo.
 pub fn effective(key: &str, style: &config::Style, cfg: &Config) -> Option<Value> {
     Some(match key {
-        k if k.starts_with("splash.") => return crate::splash::fetch::auto_value(cfg, k),
+        k if k.starts_with("cover.") => return crate::cover::fetch::auto_value(cfg, k),
         "font.size" => Value::Float(style.size_pt as f64),
         "font.family" => Value::Str(style.fonts.first()?.clone()),
         "font.fallback" => Value::List(style.fonts.iter().skip(1).map(|f| Value::Str(f.clone())).collect()),
@@ -558,6 +675,14 @@ impl App {
         self.commit_cfg("", start);
     }
 
+    /// Lo que todavia no se guardo (se espera medio segundo despues del ultimo cambio), ya: se cierra la
+    /// pestaña, la ventana o Ethereon.
+    pub(crate) fn save_pending(&mut self) {
+        if self.edits.as_ref().is_some_and(|e| e.save_due.is_some()) {
+            self.save_now();
+        }
+    }
+
     /// Guarda lo elegido: solo las claves que cambiaron desde lo guardado (`file::Doc`).
     pub(crate) fn save_now(&mut self) {
         unsafe {
@@ -575,9 +700,11 @@ impl App {
             Ok(()) => {
                 ed.saved = ed.committed.clone();
                 // etherm.json (si se pidio) dice lo mismo.
-                config::json::refresh(&dir, &ed.saved);
-                // La escritura propia no es una edicion de afuera: no se recarga.
-                self.stamp = self.watch.stamp();
+                // La escritura propia no es una edicion de afuera: no se recarga. Si el JSON tiene
+                // algo sin leer, si.
+                if config::json::refresh(&dir, &ed.saved) {
+                    self.stamp = self.watch.stamp();
+                }
                 if self.notice.as_deref().is_some_and(|n| n.starts_with("Could not save")) {
                     self.set_notice(None);
                 }
@@ -615,6 +742,28 @@ impl App {
         }
     }
 
+    /// Ctrl+Shift+S: settings sobre la pestaña de ahora, en "This tab" en todas las secciones (Cover
+    /// tambien: sin vista previa ni Replay). Cada cambio se ve en la terminal de verdad y se guarda
+    /// como siempre. Con settings abierto (de cualquier modo), lo cierra. En una pestaña o ventana
+    /// que es solo settings no hace nada.
+    pub(crate) fn settings_live_toggle(&mut self) {
+        if self.settings_only {
+            return;
+        }
+        if self.drawer.is_some() {
+            self.settings_close();
+            return;
+        }
+        self.settings_open(None);
+        if let Some(d) = self.drawer.as_mut() {
+            d.live = true;
+            d.cover_tab = true;
+            d.sample = false;
+            d.sample_emu = None;
+        }
+        self.render();
+    }
+
     pub(crate) fn settings_open(&mut self, section: Option<Section>) {
         self.palette_close(false);
         let ed = self.edits();
@@ -622,6 +771,9 @@ impl App {
         if self.drawer.is_none() {
             // Las fuentes del sistema se buscan ya, en otro hilo: la lista de Font sale completa.
             let _ = fontpick::families(self.hwnd, crate::WM_SETTINGS_WAKE);
+            // Los diseños se compilan ya, de fondo y de a uno: al elegirlos en Cover la vista previa sale
+            // en el acto (cover/warm.rs).
+            crate::cover::warm::kick(crate::cover::warm::picks(&self.cfg), self.style.palette.clone(), true);
             let first = rows::visible_sections().first().copied().unwrap_or(Section::Appearance);
             self.drawer = Some(Box::new(Drawer::new(section.unwrap_or(first))));
             self.renderer.ui_grow(true);
@@ -654,8 +806,15 @@ impl App {
             self.save_now();
         }
         drop(d);
+        // El panel de settings de Ethereon: se oculta (no se ve la shell de abajo) y Ethereon cierra
+        // la pestaña con `exit`, como cuando termina una shell.
+        if let Some(e) = self.embed.as_ref().filter(|_| self.settings_only) {
+            crate::embed::settings_done(e.id, self.hwnd);
+            return;
+        }
         // `etherm --settings`: la ventana era solo para esto.
         if self.settings_only {
+            winplace::remember(self.hwnd);
             unsafe {
                 let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(self.hwnd);
             }
@@ -726,6 +885,10 @@ impl App {
     /// El valor de una fila (con `auto` resuelto si hace falta para un deslizador).
     fn row_value(&mut self, target: &Target) -> Option<Value> {
         let cfg = self.base_cfg();
+        // Render: el del diseño que se ve (el que recuerda, o el de todos).
+        if target.setting().key == "cover.render" {
+            return Some(Value::Str(crate::cover::design::mode_for(&cfg, &cfg.cover.design)));
+        }
         target.get(&cfg)
     }
 
@@ -1207,7 +1370,7 @@ impl App {
         items.push(PopItem { value: Some(Value::Str("text".into())), label: "Text".into(), hint: "text".into(), face: Face::Regular, swatch: None });
         let before = self.cfg.clone();
         if let Some(d) = self.drawer.as_mut() {
-            d.popup = Some(Popup::List { row, sel: 0, scroll: 0, items, filter: TextField::default(), preview: false, before });
+            d.popup = Some(Popup::list(row, items, 0, false, before));
         }
     }
 
@@ -1320,12 +1483,13 @@ impl App {
             Btn::ImportScheme => self.import_dialog(),
             Btn::ImportWt => self.import_wt(),
             Btn::PickPrompt => self.pick_prompt(),
-            Btn::Replay => self.splash_replay(),
+            Btn::Replay => self.cover_replay(),
             Btn::PickMedia => self.pick_media(false),
             Btn::PickMediaFolder => self.pick_media(true),
             Btn::JsonEdit => self.json_edit(),
             Btn::JsonCopy => self.json_copy(),
             Btn::JsonPaste => self.json_paste(),
+            Btn::MoveToLive => self.overlay_move(),
             Btn::AddSend => {
                 let i = self.drawer.as_ref().map(|d| d.sel).unwrap_or(0);
                 self.start_record(i, Recording::Send);
@@ -1398,7 +1562,7 @@ impl App {
         self.save_now();
         let Some(dir) = config::config_dir() else { return };
         let cfg = self.edits.as_ref().map(|e| e.committed.clone()).unwrap_or_else(|| self.cfg.clone());
-        match config::json::write(&dir, &cfg) {
+        match config::json::write_to_edit(&dir, &cfg) {
             Ok(()) => {
                 // La escritura propia no es una edicion de afuera.
                 self.stamp = self.watch.stamp();
@@ -1715,11 +1879,31 @@ impl App {
                 let cfg = self.base_cfg();
                 crate::pty::profiles(&cfg).into_iter().map(|p| item(Value::Str(p.id.clone()), p.name, p.id)).collect()
             }
-            // Los diseños que hay en su carpeta.
+            // Los modos de render del diseño elegido: los suyos y los que andan con todos.
+            Kind::Text if target.setting().key == "cover.render" => {
+                let cfg = self.base_cfg();
+                let dir = crate::cover::design::find(&cfg.cover.design);
+                let (own, _) = dir.as_deref().map(crate::cover::design::modes_of).unwrap_or_default();
+                let mut out = vec![item(Value::Str(String::new()), crate::cover::design::mode_label(dir.as_deref(), ""), "the design's".into())];
+                out.extend(own.iter().map(|(k, l)| item(Value::Str(k.clone()), l.clone(), "this design's".into())));
+                for (k, l, h) in crate::cover::design::GENERIC {
+                    // Original es el de fabrica de un diseño con modos propios; uno propio con el mismo nombre gana.
+                    if own.iter().any(|m| m.0 == k) || (k == "original" && !own.is_empty()) {
+                        continue;
+                    }
+                    out.push(item(Value::Str(k.to_string()), l.to_string(), h.to_string()));
+                }
+                out
+            }
+            // Los diseños de su carpeta: covers en Design, efectos en Live overlay (y en Overlay, el de
+            // antes, nada mas que auto, off y el que tiene).
             Kind::Text if picks(target.setting().key) => {
-                let first: &[(&str, &str, &str)] = if target.setting().key == "splash.overlay" { &[("auto", "Auto", "the design's"), ("off", "Off", "")] } else { &[("", "None", "")] };
-                let fixed = first.iter().map(|(v, l, h)| item(Value::Str(v.to_string()), l.to_string(), h.to_string()));
-                fixed.chain(crate::splash::design::list().into_iter().map(|n| item(Value::Str(n.clone()), n, String::new()))).collect()
+                use crate::cover::design;
+                let key = target.setting().key;
+                let all: Vec<(String, Option<Role>)> = if role_for(key).is_some() { design::list().into_iter().map(|n| { let r = design::find(&n).and_then(|d| design::role(&d)); (n, r) }).collect() } else { Vec::new() };
+                let cur = self.row_value(&target).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+                let found = design::find(&cur).map(|d| design::role(&d));
+                design_choices(key, &all, (&cur, found)).into_iter().map(|(v, l, h)| item(Value::Str(v), l, h)).collect()
             }
             _ => choices(Some(target.setting()), kind).into_iter().map(|(v, l)| {
                 let hint = v.as_str().unwrap_or("").to_string();
@@ -1751,10 +1935,10 @@ impl App {
         let cur = self.row_value(&target);
         let sel = items.iter().position(|it| it.value == cur || (it.value.is_none() && cur.is_none())).unwrap_or(0);
         let before = self.cfg.clone();
-        // Las del splash se ven en su vista previa.
-        let preview = matches!(kind, Kind::Scheme | Kind::Font) || (matches!(kind, Kind::Choice(_)) || picks(target.setting().key)) && target.setting().section == Section::Splash;
+        // Las del cover se ven en su vista previa.
+        let preview = matches!(kind, Kind::Scheme | Kind::Font) || (matches!(kind, Kind::Choice(_)) || picks(target.setting().key)) && target.setting().section == Section::Cover;
         let d = self.drawer.as_mut().unwrap();
-        d.popup = Some(Popup::List { row, sel, scroll: sel.saturating_sub(4), items, filter: TextField::default(), preview, before });
+        d.popup = Some(Popup::list(row, items, sel, preview, before));
         self.render();
     }
 
@@ -1768,10 +1952,11 @@ impl App {
             return;
         };
         let fresh = self.list_items(row);
-        if let Some(Popup::List { items, sel, .. }) = self.drawer.as_mut().and_then(|d| d.popup.as_mut()) {
+        if let Some(Popup::List { items, sel, scroll, rows, filter, .. }) = self.drawer.as_mut().and_then(|d| d.popup.as_mut()) {
             let cur = items.get(*sel).map(|i| i.value.clone());
             *items = fresh;
             *sel = cur.and_then(|v| items.iter().position(|i| i.value == v)).unwrap_or(0);
+            list_reveal(items, &filter.text, *sel, scroll, *rows);
         }
     }
 
@@ -1828,7 +2013,7 @@ impl App {
                     }
                 }
                 let d = self.drawer.as_mut().unwrap();
-                let Some(Popup::List { row, items, sel, scroll, filter, before, .. }) = d.popup.as_mut() else { return true };
+                let Some(Popup::List { row, items, sel, scroll, rows, filter, before, .. }) = d.popup.as_mut() else { return true };
                 let vis = Self::filtered(items, &filter.text);
                 let pos = vis.iter().position(|i| i == sel).unwrap_or(0);
                 let n = vis.len();
@@ -1837,7 +2022,9 @@ impl App {
                         let b = before.clone();
                         let had_filter = !filter.text.is_empty();
                         if had_filter {
+                            // Vuelve la lista entera, con la elegida a la vista.
                             filter.clear();
+                            list_reveal(items, "", *sel, scroll, *rows);
                         } else {
                             d.popup = None;
                             self.show_cfg(b);
@@ -1857,27 +2044,25 @@ impl App {
                         return true;
                     }
                     input::VK_UP | input::VK_DOWN | input::VK_PRIOR | input::VK_NEXT | input::VK_HOME | input::VK_END if n > 0 => {
+                        let page = scroll::page(*rows);
                         let p = match vk {
                             input::VK_UP => pos.saturating_sub(1),
                             input::VK_DOWN => (pos + 1).min(n - 1),
-                            input::VK_PRIOR => pos.saturating_sub(8),
-                            input::VK_NEXT => (pos + 8).min(n - 1),
+                            input::VK_PRIOR => pos.saturating_sub(page),
+                            input::VK_NEXT => (pos + page).min(n - 1),
                             input::VK_HOME => 0,
                             _ => n - 1,
                         };
                         *sel = vis[p];
-                        if p < *scroll {
-                            *scroll = p;
-                        } else if p >= *scroll + 10 {
-                            *scroll = p + 1 - 10;
-                        }
+                        *scroll = scroll::reveal(*scroll, p, n, *rows);
                         self.preview_list();
                         self.render();
                         return true;
                     }
                     _ => {}
                 }
-                if filter.key(vk, m, &mut |c| clip(hwnd, c)) == Edit::Changed {
+                // Las listas cortas no tienen campo: escribir no filtra a ciegas.
+                if scroll::has_filter(items.len()) && filter.key(vk, m, &mut |c| clip(hwnd, c)) == Edit::Changed {
                     let vis = Self::filtered(items, &filter.text);
                     if let Some(f) = vis.first() {
                         *sel = *f;
@@ -1973,7 +2158,7 @@ impl App {
         if let Some(p) = d.popup.as_mut() {
             match p {
                 Popup::List { items, sel, scroll, filter, .. } => {
-                    if filter.char(c) {
+                    if scroll::has_filter(items.len()) && filter.char(c) {
                         let vis = Self::filtered(items, &filter.text);
                         if let Some(f) = vis.first() {
                             *sel = *f;
@@ -2137,8 +2322,8 @@ impl App {
         let hit = if inside { d.hit(x, y) } else { None };
         if hit != d.hover {
             d.hover = hit;
-            // En las listas del splash alcanza con pasar por encima para verla.
-            if let (Some(Hit::Pop(k)), true) = (hit, d.on_splash()) {
+            // En las listas del cover alcanza con pasar por encima para verla.
+            if let (Some(Hit::Pop(k)), true) = (hit, d.on_cover()) {
                 if let Some(Popup::List { sel, preview: true, .. }) = d.popup.as_mut() {
                     *sel = k;
                     self.preview_list();
@@ -2155,10 +2340,9 @@ impl App {
         }
         let d = self.drawer.as_mut().unwrap();
         let in_pop = matches!(d.hit(x, y), Some(Hit::Pop(_) | Hit::PopPanel));
-        if let (true, Some(Popup::List { items, filter, scroll, .. })) = (in_pop, d.popup.as_mut()) {
+        if let (true, Some(Popup::List { items, filter, scroll, rows, .. })) = (in_pop, d.popup.as_mut()) {
             let n = Self::filtered(items, &filter.text).len();
-            let s = *scroll as i32 - delta.signum() * 3;
-            *scroll = s.clamp(0, n.saturating_sub(10) as i32) as usize;
+            *scroll = scroll::wheel(*scroll, delta.signum(), n, *rows);
         } else if matches!(d.hit(x, y), Some(Hit::Slider(_))) {
             let Some(Hit::Slider(i)) = d.hit(x, y) else { return true };
             if let Some(RowKind::Edit { kind, target }) = d.rows.get(i).map(|r| r.kind.clone()) {
@@ -2193,7 +2377,7 @@ impl App {
             Hit::Mode(s) => {
                 d.set_mode(s);
             }
-            Hit::Replay => self.splash_replay(),
+            Hit::Replay => self.cover_replay(),
             Hit::Search => d.zone = Zone::Search,
             Hit::SearchClear => {
                 d.search.clear();
@@ -2395,10 +2579,10 @@ impl App {
         self.render();
     }
 
-    /// "Choose an image or video" / "Choose a folder", para el splash.
+    /// "Choose an image or video" / "Choose a folder", para el cover.
     fn pick_media(&mut self, folder: bool) {
         if crate::test_mode() {
-            self.drawer_message(Some("Splash image: file dialogs are off in test mode.".into()));
+            self.drawer_message(Some("Cover image: file dialogs are off in test mode.".into()));
             return;
         }
         let path = if folder { crate::os_open_folder(self.hwnd) } else { crate::os_open_file(self.hwnd, crate::FILTER_MEDIA) };
@@ -2407,39 +2591,40 @@ impl App {
         }
     }
 
-    /// El archivo (o la carpeta) pasa a ser la imagen del splash y se ve en la vista previa. Lo que
-    /// la taparia (una animacion, el splash apagado, una disposicion sin imagen) deja de estar.
+    /// El archivo (o la carpeta) pasa a ser la imagen del cover y se ve en la vista previa. Lo que
+    /// la taparia (una animacion, el cover apagado, una disposicion sin imagen) deja de estar.
     fn use_media(&mut self, path: &std::path::Path) {
-        use crate::config::sections::{splash as cs, window};
+        use crate::config::sections::{cover as cs, window};
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
-        if path.is_dir() && crate::splash::media::folder(path).is_empty() {
+        if path.is_dir() && crate::cover::media::folder(path).is_empty() {
             self.drawer_message(Some(format!("{name}: no images or videos in this folder.")));
             self.render();
             return;
         }
         let p = path.to_string_lossy().into_owned();
         self.commit("", move |c| {
-            c.splash_media.source = Auto::Set(p);
-            c.splash_media.generator = Auto::Preset;
-            if c.splash.preset == cs::Preset::Off {
-                c.splash.preset = cs::Preset::Auto;
+            c.cover_media.source = Auto::Set(p);
+            c.cover_media.generator = Auto::Preset;
+            if c.cover.preset == cs::Preset::Off {
+                c.cover.preset = cs::Preset::Auto;
             }
-            if c.splash.layout == Auto::Set(cs::Layout::Info) {
-                c.splash.layout = Auto::Preset;
+            if c.cover.layout == Auto::Set(cs::Layout::Info) {
+                c.cover.layout = Auto::Preset;
             }
-            if c.splash.preset == cs::Preset::Minimal && c.splash.layout == Auto::Preset {
-                c.splash.layout = Auto::Set(cs::Layout::Left);
+            if c.cover.preset == cs::Preset::Minimal && c.cover.layout == Auto::Preset {
+                c.cover.layout = Auto::Set(cs::Layout::Left);
             }
-            c.startup.splash = window::Splash::Auto;
+            c.startup.cover = window::Cover::Auto;
             Ok(())
         });
-        if self.drawer.as_ref().is_some_and(|d| !d.on_splash()) {
-            self.set_section(Section::Splash);
+        if self.drawer.as_ref().is_some_and(|d| !d.on_cover()) {
+            self.set_section(Section::Cover);
         }
-        if let Some(d) = self.drawer.as_mut() {
-            d.splash_tab = false;
+        // Con Ctrl+Shift+S se sigue viendo la pestaña.
+        if let Some(d) = self.drawer.as_mut().filter(|d| !d.live) {
+            d.cover_tab = false;
         }
-        self.drawer_message(Some(format!("The splash image is now {name}.")));
+        self.drawer_message(Some(format!("The cover image is now {name}.")));
         self.render();
     }
 
@@ -2454,8 +2639,8 @@ impl App {
                 return;
             }
         }
-        // Una imagen, un video o una carpeta: la imagen del splash.
-        if let Some(p) = paths.iter().find(|p| p.is_dir() || crate::splash::media::supported(p)) {
+        // Una imagen, un video o una carpeta: la imagen del cover.
+        if let Some(p) = paths.iter().find(|p| p.is_dir() || crate::cover::media::supported(p)) {
             self.use_media(p);
             return;
         }
@@ -2539,18 +2724,18 @@ impl App {
     /// en las demas, la general. El prompt es el que dibuja oh-my-posh con la config de ahora
     /// (`prompt_preview`, 150 ms despues del ultimo cambio); mientras no llega, uno parecido.
     ///
-    /// En Splash es la vista previa del splash. None: se ve la pestaña.
+    /// En Cover es la vista previa del cover. None: se ve la pestaña.
     pub(crate) fn sample_view(&mut self) -> Option<Shown> {
-        let splash = self.drawer.as_ref().is_some_and(|d| d.on_splash());
-        if splash {
-            let shown = if self.drawer.as_ref().is_some_and(|d| d.mode()) { self.splash_view() } else { None };
-            if let Some(v) = self.drawer.as_mut().and_then(|d| d.splash.as_mut()) {
+        let cover = self.drawer.as_ref().is_some_and(|d| d.on_cover());
+        if cover {
+            let shown = if self.drawer.as_ref().is_some_and(|d| d.mode()) { self.cover_view() } else { None };
+            if let Some(v) = self.drawer.as_mut().and_then(|d| d.cover.as_mut()) {
                 v.on = shown.is_some();
             }
             return shown;
         }
         if let Some(d) = self.drawer.as_mut() {
-            d.splash = None;
+            d.cover = None;
         }
         let (cols, rows) = (self.cols, self.rows);
         let shell = self.tab().shell.name.clone();
@@ -2587,9 +2772,9 @@ impl App {
         Some(Shown { origin: [self.grid[0], self.grid[1]], grid: [cols as u32, rows as u32], zoom: 1.0 })
     }
 
-    /// La vista previa del splash: una ventana nueva entera (del tamaño de esta), achicada a lo que
-    /// queda a la izquierda del cajon. Pide el splash si cambio algo desde el ultimo.
-    fn splash_view(&mut self) -> Option<Shown> {
+    /// La vista previa del cover: una ventana nueva entera (del tamaño de esta), achicada a lo que
+    /// queda a la izquierda del cajon. Pide el cover si cambio algo desde el ultimo.
+    fn cover_view(&mut self) -> Option<Shown> {
         let (cols, rows, grid) = (self.cols, self.rows, self.grid);
         let (g, m) = (self.geom(), self.metrics());
         let (shell, cwd) = (self.tab().shell.clone(), self.tab().cwd());
@@ -2597,23 +2782,23 @@ impl App {
         let (style, hwnd) = (self.style.clone(), self.hwnd.0 as isize);
         let pal = style.palette.clone();
         let d = self.drawer.as_mut()?;
-        let v = d.splash.get_or_insert_with(SplashView::default);
+        let v = d.cover.get_or_insert_with(CoverView::default);
 
         let key = (cfg, style, cwd, shell.profile.clone(), cols, rows);
         // Solo lo mira un cuadro cada tanto: con algo moviendose son 60 por segundo.
-        if v.looked.is_none_or(|t| t.elapsed() > Duration::from_millis(250)) && crate::splash::fetch::chosen(&key.0) == config::sections::splash::Preset::Design {
+        if v.looked.is_none_or(|t| t.elapsed() > Duration::from_millis(250)) && crate::cover::fetch::chosen(&key.0) == config::sections::cover::Preset::Design {
             v.looked = Some(Instant::now());
-            let stamp = crate::splash::design::find(&key.0.splash.design).map(|d| crate::splash::design::stamp(&d)).unwrap_or(0);
+            let stamp = crate::cover::design::find(&key.0.cover.design).map(|d| crate::cover::design::stamp(&d)).unwrap_or(0);
             if std::mem::replace(&mut v.stamp, stamp) != stamp {
                 v.sent = None;
             }
         }
         if v.rx.is_none() && (v.replay || v.sent.as_ref() != Some(&key)) {
             let dir = key.2.as_ref().map(std::path::PathBuf::from);
-            if let Some(want) = crate::splash::fetch::Want::new(&key.0, &key.1, &shell, dir.as_deref(), cols as u16, rows as u16) {
+            if let Some(want) = crate::cover::fetch::Want::new(&key.0, &key.1, &shell, dir.as_deref(), cols as u16, rows as u16) {
                 let (tx, rx) = std::sync::mpsc::channel();
                 let (state, replay) = (v.state.clone(), std::mem::take(&mut v.replay));
-                let h = std::thread::Builder::new().name("splash-preview".into()).spawn(move || {
+                let h = std::thread::Builder::new().name("cover-preview".into()).spawn(move || {
                     let shot = state.lock().unwrap_or_else(|e| e.into_inner()).shoot(&want, replay);
                     let _ = tx.send(shot);
                     unsafe {
@@ -2635,14 +2820,14 @@ impl App {
                 }
             }
         }
-        let v = d.splash.as_mut()?;
+        let v = d.cover.as_mut()?;
 
         // Donde entra: entre el borde de la grilla y el cajon, con lugar abajo para lo que se avisa.
         let (pc, pr) = if v.shot.cols > 0 { (v.shot.cols as usize, v.shot.rows as usize) } else { (cols, rows) };
         let pad = (12.0 * g.s).round();
         let (x, y) = (grid[0] as f32 + pad, grid[1] as f32 + pad);
         let room_w = g.w as f32 - draw::WIDTH * g.s - pad - x;
-        let room_h = grid[3] as f32 - draw::splash_caption(v.shot.note.is_some()) * g.s - y;
+        let room_h = grid[3] as f32 - draw::cover_caption(v.shot.note.is_some()) * g.s - y;
         if room_w < 160.0 * g.s || room_h < 80.0 * g.s {
             return None;
         }
@@ -2651,7 +2836,7 @@ impl App {
         v.frame = [x, y, x + (w / zoom).round(), y + (h / zoom).round()];
 
         let now = d.prompt.clone();
-        let v = d.splash.as_mut()?;
+        let v = d.cover.as_mut()?;
         if v.emu.is_none() || v.prompt != now {
             let (tx, _rx) = std::sync::mpsc::channel();
             let shared = std::sync::Arc::new(crate::emu::Shared::new(pal));
@@ -2667,9 +2852,9 @@ impl App {
         Some(Shown { origin: [x as u32, y as u32], grid: [pc as u32, pr as u32], zoom })
     }
 
-    /// Llego un splash para la vista previa.
-    pub(crate) fn splash_arrived(&mut self) {
-        let Some(v) = self.drawer.as_mut().and_then(|d| d.splash.as_mut()) else { return };
+    /// Llego un cover para la vista previa.
+    pub(crate) fn cover_arrived(&mut self) {
+        let Some(v) = self.drawer.as_mut().and_then(|d| d.cover.as_mut()) else { return };
         match v.rx.as_ref().map(|rx| rx.try_recv()) {
             Some(Ok(shot)) => {
                 v.rx = None;
@@ -2682,11 +2867,37 @@ impl App {
     }
 
     /// "Replay": la vista previa desde el principio.
-    fn splash_replay(&mut self) {
+    fn cover_replay(&mut self) {
         if let Some(d) = self.drawer.as_mut() {
-            d.splash_tab = false;
-            d.splash.get_or_insert_with(SplashView::default).replay = true;
+            d.cover_tab = false;
+            d.cover.get_or_insert_with(CoverView::default).replay = true;
         }
+    }
+
+    /// Cambio lo que dice la pagina Online (la conexion va por su lado): se arma de nuevo.
+    pub(crate) fn online_status(&mut self) {
+        let Some(d) = self.drawer.as_ref().filter(|d| d.section == Section::Online && d.edit.is_none() && d.popup.is_none()) else { return };
+        let says = crate::online::link::status(&self.cfg.online);
+        let shown = d.rows.iter().find_map(|r| (r.kind == RowKind::Note).then_some(&r.label));
+        if shown.is_some_and(|s| *s != says) && d.search.text.trim().is_empty() {
+            self.refresh_rows();
+            self.render();
+        }
+    }
+
+    /// "Move to Live overlay": un cambio mas (se guarda y se deshace como los otros). La fila de
+    /// Overlay se va con el (queda en auto); queda elegida la de Live overlay.
+    fn overlay_move(&mut self) {
+        let Some(name) = overlay_to_move(&self.base_cfg()) else { return };
+        self.commit("", |c| if move_to_live(c) { Ok(()) } else { Err("Nothing to move.".into()) });
+        if let Some(d) = self.drawer.as_mut() {
+            if let Some(i) = d.rows.iter().position(|r| matches!(&r.kind, RowKind::Edit { target, .. } if target.setting().key == "live.overlay")) {
+                d.sel = i;
+            }
+            d.message = Some(format!("{name} is now the Live overlay; Overlay is back to Auto. Ctrl+Z undoes it."));
+        }
+        self.scroll_to_sel();
+        self.render();
     }
 }
 
@@ -2842,6 +3053,27 @@ mod tests {
     use super::*;
     use rows::Seg;
 
+    /// Elegir un modo lo recuerda para ese diseño; volver a un diseño trae el suyo (o el de fabrica).
+    #[test]
+    fn render_follows_the_design() {
+        let mut c = Config::default();
+        c.cover.design = "sailboat".into();
+        follow_design("cover.design", &mut c);
+        c.cover.render = "hd".into();
+        follow_design("cover.render", &mut c);
+        assert_eq!(crate::cover::design::mode_for(&c, "sailboat"), "hd");
+        c.cover.design = "eye".into();
+        follow_design("cover.design", &mut c);
+        assert_eq!((c.cover.render.as_str(), crate::cover::design::mode_for(&c, "eye").as_str()), ("", ""));
+        c.cover.design = "sailboat".into();
+        follow_design("cover.design", &mut c);
+        assert_eq!(c.cover.render, "hd");
+        // Default: lo olvida.
+        c.cover.render = String::new();
+        follow_design("cover.render", &mut c);
+        assert!(c.cover.render_by_design.entries().is_empty());
+    }
+
     #[test]
     fn posh_colors() {
         for ok in ["", "p:accent", "#fff", "#12ABef", "#12345678", "transparent", "parentBackground", "202"] {
@@ -2900,5 +3132,94 @@ mod tests {
             }
         }
         assert_eq!(config::file::parse(&doc.text()).0, old);
+    }
+
+    /// Lo que dice una fila de diseños de un valor que no es para ella.
+    #[test]
+    fn design_misfits() {
+        assert_eq!(misfit_of("cover.design", Some(Some(Role::Cover))), None);
+        assert_eq!(misfit_of("cover.design", Some(Some(Role::Effect))), Some("not a cover"));
+        assert_eq!(misfit_of("live.overlay", Some(Some(Role::Cover))), Some("not an effect"));
+        assert_eq!(misfit_of("live.overlay", Some(Some(Role::Effect))), None);
+        assert_eq!(misfit_of("live.overlay", Some(None)), Some("can't be read"));
+        assert_eq!(misfit_of("cover.design", None), Some("not found"));
+        assert_eq!(misfit_of("cover.overlay", Some(Some(Role::Effect))), None);
+        assert_eq!(misfit("cover.design", ""), None);
+        assert_eq!(misfit("live.overlay", "off"), None);
+    }
+
+    /// Design lista los covers, Live overlay los efectos, Overlay auto, off y el que tiene; uno roto en
+    /// ninguna. El valor de ahora queda aunque no sea de la lista, con su aviso.
+    #[test]
+    fn design_lists() {
+        let all: Vec<(String, Option<Role>)> = [("afterlight", Some(Role::Effect)), ("broken", None), ("gargantua", Some(Role::Cover)), ("ronin", Some(Role::Cover)), ("wick", Some(Role::Effect))]
+            .iter()
+            .map(|(n, r)| (n.to_string(), *r))
+            .collect();
+        let values = |l: Vec<(String, String, String)>| l.into_iter().map(|(v, _, h)| format!("{v}{}", if h.is_empty() { String::new() } else { format!(" ({h})") })).collect::<Vec<_>>();
+        assert_eq!(values(design_choices("cover.design", &all, ("ronin", Some(Some(Role::Cover))))), ["", "gargantua", "ronin"]);
+        assert_eq!(values(design_choices("cover.design", &all, ("", None))), ["", "gargantua", "ronin"]);
+        assert_eq!(values(design_choices("cover.design", &all, ("afterlight", Some(Some(Role::Effect))))), ["", "gargantua", "ronin", "afterlight (not a cover)"]);
+        assert_eq!(values(design_choices("cover.design", &all, ("broken", Some(None)))), ["", "gargantua", "ronin", "broken (can't be read)"]);
+        assert_eq!(values(design_choices("live.overlay", &all, ("wick", Some(Some(Role::Effect))))), ["", "afterlight", "wick"]);
+        assert_eq!(values(design_choices("live.overlay", &all, ("ronin", Some(Some(Role::Cover))))), ["", "afterlight", "wick", "ronin (not an effect)"]);
+        assert_eq!(values(design_choices("live.overlay", &all, ("gone", None))), ["", "afterlight", "wick", "gone (not found)"]);
+        assert_eq!(values(design_choices("cover.overlay", &all, ("auto", Some(None)))), ["auto (the design's own art)", "off"]);
+        assert_eq!(values(design_choices("cover.overlay", &all, ("afterlight", Some(Some(Role::Effect))))), ["auto (the design's own art)", "off", "afterlight (replaces the art)"]);
+    }
+
+    /// `[cover] overlay` en auto no tiene fila (ni en la busqueda); puesto a mano, el aviso, la fila y
+    /// "Move to Live overlay", que no aparece con off ni con el diseño del cover.
+    #[test]
+    fn overlay_row_only_when_set() {
+        let rows_for = |text: &str, q: &str| {
+            let (cfg, issues) = config::file::parse(text);
+            assert!(issues.is_empty(), "{issues:?}");
+            rows::build(Section::Cover, q, &cfg, &keys::Keymap::new(&cfg), &HashSet::new(), &rows::ShellInfo::default())
+        };
+        let has = |rows: &[Row], key: &str| rows.iter().any(|r| matches!(&r.kind, RowKind::Edit { target, .. } if target.setting().key == key));
+        let moves = |rows: &[Row]| rows.iter().any(|r| r.kind == RowKind::Button(Btn::MoveToLive));
+        let plain = rows_for("[cover]\npreset = \"design\"\ndesign = \"gargantua\"\n", "");
+        assert!(!has(&plain, "cover.overlay") && has(&plain, "live.overlay") && has(&plain, "cover.design"));
+        assert!(!has(&rows_for("[cover]\ndesign = \"gargantua\"\n", "overlay"), "cover.overlay"));
+        let set = rows_for("[cover]\npreset = \"design\"\ndesign = \"gargantua\"\noverlay = \"afterlight\"\n", "");
+        assert!(has(&set, "cover.overlay") && moves(&set));
+        let note = set.iter().find(|r| r.kind == RowKind::Note && r.label.starts_with("Overlay:")).expect("the notice");
+        assert!(note.label.contains("afterlight takes the place of gargantua's own art"), "{}", note.label);
+        let off = rows_for("[cover]\npreset = \"design\"\ndesign = \"gargantua\"\noverlay = \"off\"\n", "");
+        assert!(has(&off, "cover.overlay") && !moves(&off));
+        let own = rows_for("[cover]\npreset = \"design\"\ndesign = \"gargantua\"\noverlay = \"gargantua\"\n", "");
+        assert!(has(&own, "cover.overlay") && !moves(&own));
+    }
+
+    /// "Move to Live overlay": `[live] overlay` pasa a ser el diseño y `[cover] overlay` sale del archivo
+    /// (auto); lo demas del archivo queda como estaba.
+    #[test]
+    fn move_to_live_overlay() {
+        let text = "[font]\nsize = 12\n\n[cover]\ngap = 0\ndesign = \"gargantua\" # mio\npreset = \"design\"\noverlay = \"afterlight\"\n\n[appearance]\npreset = \"ethereon\"\n";
+        let (old, issues) = config::file::parse(text);
+        assert!(issues.is_empty(), "{issues:?}");
+        assert_eq!(overlay_to_move(&old).as_deref(), Some("afterlight"));
+        let mut new = old.clone();
+        assert!(move_to_live(&mut new));
+        assert_eq!((new.live.overlay.as_str(), &new.cover.overlay), ("afterlight", &Auto::Preset));
+        assert!(!move_to_live(&mut new.clone()), "nothing left to move");
+        let path = std::env::temp_dir().join(format!("etherm-test-move-{}.toml", std::process::id()));
+        std::fs::write(&path, text).unwrap();
+        config::file::save_changes(&path, &old, &new).unwrap();
+        let out = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(!out.contains("overlay = \"afterlight\"\n\n[appearance]") && out.contains("design = \"gargantua\" # mio"), "{out}");
+        assert!(out.contains("[live]\noverlay = \"afterlight\""), "{out}");
+        assert_eq!(config::file::parse(&out).0, new, "{out}");
+        // Con otro Live overlay, lo reemplaza; off y el diseño del cover no se mueven.
+        let mut c = old.clone();
+        c.live.overlay = "gloamwater".into();
+        assert!(move_to_live(&mut c) && c.live.overlay == "afterlight");
+        for v in ["off", "gargantua", "auto"] {
+            let mut c = old.clone();
+            c.cover.overlay = Auto::Set(v.into());
+            assert!(!move_to_live(&mut c), "{v}");
+        }
     }
 }

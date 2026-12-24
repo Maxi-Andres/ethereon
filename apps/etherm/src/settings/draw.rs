@@ -371,10 +371,10 @@ pub struct Ctx<'a> {
     pub pal: &'a Palette,
 }
 
-/// El marco de la vista previa del splash (a la izquierda del cajon) y lo que va abajo: Replay, el
+/// El marco de la vista previa del cover (a la izquierda del cajon) y lo que va abajo: Replay, el
 /// tamaño de la ventana que muestra y por que no se ve o no saldria, si pasa.
-fn splash_frame(d: &Drawer, r: &mut Renderer, p: &mut Pen, hits: &mut Vec<(Hit, [f32; 4])>, th: &Theme) {
-    let Some(v) = d.splash.as_ref().filter(|v| v.on) else { return };
+fn cover_frame(d: &Drawer, r: &mut Renderer, p: &mut Pen, hits: &mut Vec<(Hit, [f32; 4])>, th: &Theme) {
+    let Some(v) = d.cover.as_ref().filter(|v| v.on) else { return };
     let s = p.s;
     let f = v.frame.map(|x| x / s);
     let hair = p.hair() / s;
@@ -396,7 +396,7 @@ fn splash_frame(d: &Drawer, r: &mut Renderer, p: &mut Pen, hits: &mut Vec<(Hit, 
     if let Some(n) = &v.shot.note {
         let cw = char_w(r, FS_SM, s);
         let mut y = cy + 12.0 + 8.0 + LINE / 2.0;
-        for l in wrap(n, ((f[2] - f[0]) / cw).floor().max(8.0) as usize).iter().take(SPLASH_NOTE) {
+        for l in wrap(n, ((f[2] - f[0]) / cw).floor().max(8.0) as usize).iter().take(COVER_NOTE) {
             p.text(r, l, FS_SM, &Face::Regular, f[0], y, OPAQUE | th.c.text2);
             y += LINE;
         }
@@ -404,10 +404,10 @@ fn splash_frame(d: &Drawer, r: &mut Renderer, p: &mut Pen, hits: &mut Vec<(Hit, 
 }
 
 /// Lo que se reserva abajo del marco de la vista previa (px CSS), segun si hay algo que avisar.
-pub fn splash_caption(note: bool) -> f32 {
-    8.0 + 24.0 + if note { 8.0 + SPLASH_NOTE as f32 * LINE } else { 0.0 } + 8.0
+pub fn cover_caption(note: bool) -> f32 {
+    8.0 + 24.0 + if note { 8.0 + COVER_NOTE as f32 * LINE } else { 0.0 } + 8.0
 }
-const SPLASH_NOTE: usize = 4;
+const COVER_NOTE: usize = 4;
 
 /// Arma el cajon en `q`. `g`: la ventana; `t`: cuanto aparecio (0..1).
 pub fn draw(d: &mut Drawer, r: &mut Renderer, q: &mut Vec<Quad>, g: Geom, cx: &Ctx, t: f32) {
@@ -429,7 +429,7 @@ pub fn draw(d: &mut Drawer, r: &mut Renderer, q: &mut Vec<Quad>, g: Geom, cx: &C
     let hair = p.hair() / s;
     p.rect(x0, top, hair, win_h - top, OPAQUE | th.c.line, 0.0);
 
-    splash_frame(d, r, &mut p, &mut hits, &th);
+    cover_frame(d, r, &mut p, &mut hits, &th);
 
     // Encabezado: titulo, This tab / Sample (o Preview) y cerrar.
     let hy = top + HEAD / 2.0;
@@ -441,7 +441,7 @@ pub fn draw(d: &mut Drawer, r: &mut Renderer, q: &mut Vec<Quad>, g: Geom, cx: &C
     hits.push((Hit::Close, rr));
     p.icon(r, Icon::X, 14.0, close_x + 13.0, hy, OPAQUE | if on { th.c.text } else { th.c.text2 });
     {
-        let labels = ["This tab", if d.on_splash() { "Preview" } else { "Sample" }];
+        let labels = ["This tab", if d.on_cover() { "Preview" } else { "Sample" }];
         let ws: Vec<f32> = labels.iter().map(|l| measure(r, l, FS_SM, &Face::Regular, s) + 16.0).collect();
         let total: f32 = ws.iter().sum::<f32>() + 4.0;
         let mut x = close_x - 8.0 - total;
@@ -698,14 +698,25 @@ pub fn draw(d: &mut Drawer, r: &mut Renderer, q: &mut Vec<Quad>, g: Geom, cx: &C
                             hits.push((Hit::Ctl(i), v));
                         }
                         let id = target.get(cx.cfg).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+                        let misfit = super::misfit(target.setting().key, &id);
                         let name = match (target.setting().key, id.as_str()) {
+                            // El del diseño que se ve (el que recuerda, o el de todos), con su nombre.
+                            ("cover.render", _) => {
+                                let design = &cx.cfg.cover.design;
+                                crate::cover::design::mode_label(crate::cover::design::find(design).as_deref(), &crate::cover::design::mode_for(cx.cfg, design))
+                            }
                             ("profiles.default", _) => crate::pty::profiles(cx.cfg).into_iter().find(|p| p.id == id).map(|p| p.name).unwrap_or(id),
                             (_, "") => "None".into(),
                             (_, "auto") => "Auto".into(),
                             (_, "off") => "Off".into(),
                             _ => id,
                         };
-                        p.text_max(r, &name, FS, &Face::Regular, x + 8.0, cy, ww - 32.0, OPAQUE | th.c.text);
+                        // Un valor que ya estaba y no es de la lista (un efecto como Design): con lo que le pasa.
+                        let hw = match misfit {
+                            Some(h) => p.text_right(r, h, FS_SM, &Face::Regular, x + ww - 24.0, cy, OPAQUE | th.c.text3) + 8.0,
+                            None => 0.0,
+                        };
+                        p.text_max(r, &name, FS, &Face::Regular, x + 8.0, cy, ww - 32.0 - hw, OPAQUE | th.c.text);
                         p.icon(r, Icon::ChevronDown, 13.0, x + ww - 12.0, cy, OPAQUE | th.c.text3);
                     }
                     Kind::Int { .. } | Kind::Float { .. } if slider_ok(*kind) => {
@@ -823,6 +834,7 @@ pub fn draw(d: &mut Drawer, r: &mut Renderer, q: &mut Vec<Quad>, g: Geom, cx: &C
                     Btn::Replay => Icon::Reset,
                     Btn::PickMediaFolder => Icon::Folder,
                     Btn::AddProfile | Btn::AddSend | Btn::AddSegment(_) => Icon::Plus,
+                    Btn::MoveToLive => Icon::ChevronRight,
                 };
                 p.icon(r, icon, 13.0, lx + 6.0, cy, OPAQUE | th.c.text3);
                 let tw = p.text_max(r, &row.label, FS, &Face::Regular, lx + 18.0, cy, rx - lx - 130.0, OPAQUE | if sel || hov { th.c.text } else { th.c.text2 });
@@ -1155,12 +1167,33 @@ fn draw_inline(p: &mut Pen, r: &mut Renderer, th: &Theme, x: f32, y: f32, w: f32
 /// La lista desplegable o el selector de color, debajo (o encima) del control.
 fn draw_popup(d: &mut Drawer, p: &mut Pen, r: &mut Renderer, th: &Theme, cx: &Ctx, anchor: [f32; 4], win_h: f32) {
     let s = p.s;
+    // La lista: cuantas filas entran en la ventana (debajo del control, o encima si abajo no da) y
+    // desde cual se ve, siempre dentro de la lista (ver `scroll.rs`). Se hace al dibujar porque
+    // depende del alto de la ventana, que puede cambiar con la lista abierta.
+    let ih = 28.0;
+    if let Some(Popup::List { items, sel, scroll, rows, filter, .. }) = d.popup.as_mut() {
+        let vis_idx = crate::App::filtered(items, &filter.text);
+        let fh = if super::scroll::has_filter(items.len()) { 34.0 } else { 0.0 };
+        let room_below = win_h - 8.0 - (anchor[3] + 4.0);
+        let room_above = anchor[1] - 4.0 - 8.0;
+        let want = fh + vis_idx.len().clamp(1, super::scroll::ROWS) as f32 * ih + 8.0;
+        let room = if want <= room_below { room_below } else { room_above.max(room_below) };
+        let fit = super::scroll::fit(vis_idx.len(), room - fh - 8.0, ih);
+        let pos = vis_idx.iter().position(|i| i == sel);
+        if fit != *rows {
+            // Cambio el alto (la ventana o el filtro): la elegida sigue a la vista.
+            *rows = fit;
+            if let Some(p) = pos {
+                *scroll = super::scroll::reveal(*scroll, p, vis_idx.len(), fit);
+            }
+        }
+        *scroll = super::scroll::clamp(*scroll, vis_idx.len(), fit);
+    }
     match d.popup.as_ref().unwrap() {
-        Popup::List { items, sel, scroll, filter, row, .. } => {
+        Popup::List { items, sel, scroll, rows, filter, row, .. } => {
             let vis_idx = crate::App::filtered(items, &filter.text);
-            let with_filter = items.len() > 7;
-            let shown = vis_idx.len().min(10);
-            let ih = 28.0;
+            let with_filter = super::scroll::has_filter(items.len());
+            let shown = (*rows).min(vis_idx.len());
             let fh = if with_filter { 34.0 } else { 0.0 };
             let ph = fh + shown.max(1) as f32 * ih + 8.0;
             let pw = (anchor[2] - anchor[0]).max(260.0);
@@ -1186,7 +1219,7 @@ fn draw_popup(d: &mut Drawer, p: &mut Pen, r: &mut Renderer, th: &Theme, cx: &Ct
                 _ => None,
             };
             let features = matches!(d.rows.get(*row).map(|r| &r.kind), Some(RowKind::Edit { kind: Kind::Features, .. }));
-            for &k in vis_idx.iter().skip(*scroll).take(10) {
+            for &k in vis_idx.iter().skip(*scroll).take(shown) {
                 let it = &items[k];
                 let on = k == *sel;
                 let hv = d.hover == Some(Hit::Pop(k));
@@ -1213,10 +1246,10 @@ fn draw_popup(d: &mut Drawer, p: &mut Pen, r: &mut Renderer, th: &Theme, cx: &Ct
                 }
                 y += ih;
             }
-            if vis_idx.len() > 10 {
+            if vis_idx.len() > shown {
                 let track = shown as f32 * ih - 4.0;
-                let len = (10.0 / vis_idx.len() as f32 * track).max(16.0);
-                let ty = py + 4.0 + fh + 2.0 + *scroll as f32 / (vis_idx.len() - 10) as f32 * (track - len);
+                let len = (shown as f32 / vis_idx.len() as f32 * track).max(16.0).min(track);
+                let ty = py + 4.0 + fh + 2.0 + *scroll as f32 / (vis_idx.len() - shown) as f32 * (track - len);
                 p.rect(px + pw - 5.0, ty, 2.5, len, alpha(th.c.text3, 0.6), 1.25);
             }
         }
@@ -1278,10 +1311,15 @@ impl Drawer {
     /// El valor de una fila en la config que se ve (para la marca de la lista; una que muestra cada
     /// opcion al recorrerla, el de antes de abrirla).
     fn edits_value(&self, target: &Target, cfg: &Config) -> Option<Value> {
-        match self.popup.as_ref() {
-            Some(Popup::List { before, preview: true, .. }) => target.get(before),
-            _ => target.get(cfg),
+        let cfg = match self.popup.as_ref() {
+            Some(Popup::List { before, preview: true, .. }) => before,
+            _ => cfg,
+        };
+        // Render: el del diseño que se ve (el que recuerda, o el de todos).
+        if target.setting().key == "cover.render" {
+            return Some(Value::Str(crate::cover::design::mode_for(cfg, &cfg.cover.design)));
         }
+        target.get(cfg)
     }
 }
 

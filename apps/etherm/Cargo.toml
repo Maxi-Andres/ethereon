@@ -1,6 +1,6 @@
 [package]
 name = "etherm"
-version = "0.15.0"
+version = "0.23.0"
 description = "Etherm: terminal nativa (Win32 + Direct3D 11) para PowerShell, bash, WSL y cmd"
 edition = "2021"
 
@@ -16,6 +16,8 @@ serde = { version = "1", features = ["derive"] }
 # preserve_order: el prompt de oh-my-posh (shell/prompt.rs) se reescribe con las claves en su orden.
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
+# Los covers con gente (online/): los mensajes, y su WebSocket.
+etherm-online = { path = "../../services/online" }
 # etherm.toml: `toml` lee (rapido, con posiciones), `toml_edit` escribe sin tocar los comentarios.
 toml = "1.1"
 toml_edit = "0.25"
@@ -53,6 +55,7 @@ windows = { version = "0.61", features = [
   "Win32_System_IO",
   "Win32_System_Registry",
   "Win32_System_SystemInformation",
+  "Win32_System_SystemServices",
   "Win32_System_Threading",
   "Win32_System_Time",
   "Win32_System_Variant",
@@ -65,8 +68,11 @@ windows = { version = "0.61", features = [
   "Win32_System_Power",
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
   "Win32_UI_WindowsAndMessaging",
 ] }
+# `#[implement]` (el IDropTarget de dragdrop.rs) nombra a este crate.
+windows-core = "0.61"
 windows-numerics = "0.2"
 
 # Solo para los ejemplos: examples/startbench.rs (la medicion de arranque) y examples/embedtest.rs

@@ -771,13 +771,18 @@ impl Emu {
     /// nada: la grilla ya es otra, hay un programa en la pantalla alternativa, algo escribio sobre el
     /// cover, o el nuevo necesita mas filas de las que tiene.
     fn redraw_cover(&mut self, bytes: &[u8], built: (usize, usize), grid: (usize, usize)) -> bool {
+        self.try_redraw(bytes, built, grid) == Redraw::Done
+    }
+
+    /// `redraw_cover`, y si no se pudo solo porque el nuevo es mas alto (se arma otro mas bajo).
+    fn try_redraw(&mut self, bytes: &[u8], built: (usize, usize), grid: (usize, usize)) -> Redraw {
         let cols = self.term.columns();
         if (cols, self.term.screen_lines()) != grid {
-            return false;
+            return Redraw::No;
         }
         if self.term.mode().contains(alacritty_terminal::term::TermMode::ALT_SCREEN) {
             self.cover_wait = Some((bytes.to_vec(), built, grid));
-            return false;
+            return Redraw::No;
         }
         self.cover_wait = None;
         let lines = self.cover_lines();
@@ -787,7 +792,7 @@ impl Emu {
             self.cover_sheet.get(k).copied().flatten() == Some(row_print(row, cols, tail_of(&self.cover_tails, row)))
         };
         if lines.is_empty() || !lines.iter().all(same) {
-            return false;
+            return Redraw::No;
         }
         // Se dibuja aparte, en una grilla del tamaño para el que se armo, con otro parser: el de la
         // shell puede estar a mitad de una secuencia.
@@ -813,7 +818,7 @@ impl Emu {
         let end = new.cursor.point.line.0.max(0) as usize;
         if end == 0 || end > self.cover_rows.1 || new.history_size() > 0 {
             self.cover_shift = shift;
-            return false;
+            return if end == 0 { Redraw::No } else { Redraw::Taller };
         }
         let g = self.term.grid_mut();
         for &(k, l) in &lines {
@@ -841,7 +846,7 @@ impl Emu {
         }
         self.cover_for = grid;
         self.note_cover();
-        true
+        Redraw::Done
     }
 
     /// Suelta las imagenes vivas que ya no estan en la grilla, en el historial, en lo cortado del cover
@@ -1538,8 +1543,12 @@ pub fn refit_cover(emu: &Arc<Mutex<Emu>>, cols: usize, rows: usize) -> Option<Re
     if (k.cols, k.rows) == (cols, rows) {
         if e.cover_for != (cols, rows) {
             let bytes = e.lift.kept.as_ref().map(|k| k.bytes.clone())?;
-            e.redraw_cover(&bytes, (cols, rows), (cols, rows));
+            let done = e.try_redraw(&bytes, (cols, rows), (cols, rows));
             prune_later(emu, &mut e);
+            if done == Redraw::Taller {
+                drop(e);
+                return Some(Refit { emu: emu.clone(), recipe, gen, cols, rows });
+            }
         }
         return None;
     }
@@ -1562,6 +1571,15 @@ fn prune_later(emu: &Arc<Mutex<Emu>>, e: &mut Emu) {
         e.prune_live();
     });
     e.images.pruning = started.is_ok();
+}
+
+/// Como salio `Emu::try_redraw`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Redraw {
+    Done,
+    /// El nuevo ocupa mas filas que el que esta.
+    Taller,
+    No,
 }
 
 /// Un cover por rehacer (`refit_cover`).
@@ -1596,9 +1614,21 @@ impl Refit {
             (k.cols, k.rows) = grid;
             k.bytes = bytes.clone();
         }
-        let changed = e.redraw_cover(&bytes, built, grid);
+        let mut done = e.try_redraw(&bytes, built, grid);
+        if done == Redraw::Taller {
+            // La ventana crecio y el diseño tiene una version mas alta: en la grilla va la que entra en
+            // las filas del cover (el prompt queda donde esta); la alta, en el proximo clear.
+            let room = e.cover_rows.1 + 1;
+            drop(e);
+            let Some(bytes) = self.recipe.build(to(self.cols), to(room)) else { return false };
+            e = self.emu.lock().unwrap();
+            if e.lift.kept.as_ref().map(|k| k.gen) != Some(self.gen) {
+                return false;
+            }
+            done = e.try_redraw(&bytes, (self.cols, room), grid);
+        }
         prune_later(&self.emu, &mut e);
-        changed
+        done == Redraw::Done
     }
 
     /// En otro hilo, despues de `wait`, y `wake` si cambio lo que se ve. Mientras se arrastra el borde
@@ -2559,6 +2589,36 @@ mod tests {
         assert_eq!(e.cover_place().row, 0);
     }
 
+    /// Un diseño con una version por tamaño (cosmos): al agrandar la ventana la nueva es mas alta que las
+    /// filas del cover, y va la mas grande que entra ahi. El prompt no se mueve.
+    #[test]
+    fn a_taller_version_of_the_cover_still_fits_the_window() {
+        let (mut cfg, style, ..) = crate::config::load();
+        cfg.cover.preset = crate::config::sections::cover::Preset::Design;
+        cfg.cover.design = concat!(env!("CARGO_MANIFEST_DIR"), "/designs/cosmos").into();
+        let shell = crate::pty::resolve(&[]).unwrap();
+        let recipe = crate::cover::fetch::recipe(&cfg, &style, &shell, None).unwrap();
+        let bytes = recipe.build(160, 40).unwrap();
+        let (mut e, _rx) = emu();
+        e.resize(160, 40);
+        e.set_cover_recipe(Some(recipe));
+        e.feed(&bytes);
+        e.mark_cover();
+        e.keep_cover(bytes, 160, 40);
+        e.feed(b"$ ");
+        let (rows, prompt) = (e.cover_lines(), e.term.grid().cursor.point);
+        let before: Vec<String> = rows.iter().map(|&(_, l)| text(&e, l)).collect();
+        e.resize(230, 56);
+        let e = Arc::new(Mutex::new(e));
+        assert!(refit_cover(&e, 230, 56).unwrap().run());
+        let mut e = e.lock().unwrap();
+        assert_eq!((e.cover_lines(), e.term.grid().cursor.point), (rows.clone(), prompt));
+        assert!(e.cover_marks_ok());
+        assert_ne!(rows.iter().map(|&(_, l)| text(&e, l)).collect::<Vec<_>>(), before);
+        // El del proximo clear es el de la ventana entera.
+        assert_eq!(e.lift.kept.as_ref().map(|k| (k.cols, k.rows)), Some((230, 56)));
+    }
+
     /// Con algo escrito encima, un programa en la pantalla alternativa, otro tamaño ya, o un cover mas
     /// alto que el lugar que tiene: no se toca.
     #[test]
@@ -2567,7 +2627,7 @@ mod tests {
         let mut e = fitted_tab();
         assert!(!e.redraw_cover(&new(), (30, 10), (30, 10)), "la grilla sigue de 40");
         let tall = [&fitted(20)[..], b"\x1b[6;1H"].concat();
-        assert!(!e.redraw_cover(&tall, (40, 10), (40, 10)));
+        assert_eq!(e.try_redraw(&tall, (40, 10), (40, 10)), Redraw::Taller);
         assert_eq!(text(&e, 0), panel(30, 1));
         assert!(e.cover_marks_ok());
         e.feed(b"\x1b[?1049h\x1b[2;3Hvim");
